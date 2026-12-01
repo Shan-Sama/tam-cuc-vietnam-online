@@ -593,9 +593,22 @@
           </div>
         </div>
 
-        <button id="btnStartMatch" type="button" class="w-full py-3 rounded-xl bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-500 hover:brightness-105 text-emerald-950 font-extrabold text-base shadow-lg">
-          Tạo Bàn &amp; Chia Bài Ngay
-        </button>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button id="btnStartOnline" type="button" class="w-full py-3 rounded-xl bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-500 hover:brightness-105 text-emerald-950 font-extrabold text-sm sm:text-base shadow-lg">
+            🌐 Tạo Phòng Online (Nhiều người)
+          </button>
+          <button id="btnStartMatch" type="button" class="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-700 border border-amber-400/50 text-amber-100 font-bold text-sm sm:text-base shadow">
+            🤖 Chơi Thử Với Bot
+          </button>
+        </div>
+
+        <div class="pt-2 border-t border-emerald-800/80 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+          <input id="inputJoinCode" type="text" maxlength="10" placeholder="Nhập mã bàn (VD: TC-1234)" class="flex-1 px-3 py-2 rounded-xl bg-emerald-950/85 border border-emerald-700 text-xs sm:text-sm text-white uppercase font-mono placeholder-emerald-400/50" />
+          <input id="inputJoinPass" type="text" maxlength="12" placeholder="Mật khẩu (nếu có)" class="sm:w-36 px-3 py-2 rounded-xl bg-emerald-950/85 border border-emerald-700 text-xs sm:text-sm text-white placeholder-emerald-400/50" />
+          <button id="btnJoinOnline" type="button" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs sm:text-sm shadow whitespace-nowrap">
+            Vào Bàn Online
+          </button>
+        </div>
       </div>
     </section>
 
@@ -1419,6 +1432,9 @@
 
       const state = {
         screen: 'lobby',
+        onlineMode: false,
+        isOnlineHost: true,
+        wsClient: null,
         guestName: loadGuestName(),
         roomCode: 'TC-' + Math.floor(1000 + Math.random() * 9000),
         roomPass: '',
@@ -1489,7 +1505,10 @@
         document.getElementById('throwMenuModal').classList.remove('hidden');
       }
 
-      function launchThrowItem(itemKey) {
+      function launchThrowItem(itemKey, fromRemote = false) {
+        if (!fromRemote && state.onlineMode && state.wsClient && state.players[throwTargetPlayerId]) {
+          state.wsClient.send('throw_item', { targetIdx: state.players[throwTargetPlayerId].remoteIdx ?? throwTargetPlayerId, item: itemKey });
+        }
         const targetEl = document.getElementById('seatCard_' + throwTargetPlayerId);
         const targetPlayer = state.players[throwTargetPlayerId];
         document.getElementById('throwMenuModal').classList.add('hidden');
@@ -1591,6 +1610,145 @@
         el.textContent = msg;
         box.appendChild(el);
         setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; setTimeout(() => el.remove(), 260); }, 2500);
+      }
+
+
+      // ============================================================
+      // CLOUDFLARE WORKERS ONLINE MULTIPLAYER BRIDGE
+      // ============================================================
+      function getWorkerUrl() {
+        return (window.TAM_CUC_CONFIG && window.TAM_CUC_CONFIG.WORKER_URL || '').trim();
+      }
+
+      function initOnlineClient(roomCode, password = '') {
+        const wUrl = getWorkerUrl();
+        if (!wUrl || typeof window.TamCucOnlineClient !== 'function') {
+          showToast('Chưa cấu hình WORKER_URL trong config.js!', 'rose');
+          return;
+        }
+        if (state.wsClient) state.wsClient.disconnect();
+        clearTimers();
+        state.onlineMode = true;
+        state.roomCode = roomCode.toUpperCase();
+        state.roomPass = password;
+        state.screen = 'game';
+        state.phase = 'preparing';
+        renderAll();
+        showToast(`Đang kết nối phòng ${state.roomCode}...`, 'gold');
+
+        const client = new window.TamCucOnlineClient(wUrl, {
+          onOpen: () => {
+            showToast(`Đã vào phòng Online ${state.roomCode}!`, 'emerald');
+            document.getElementById('disconnectBanner').classList.add('hidden');
+          },
+          onMessage: (msg) => {
+            if (msg.type === 'state_sync') {
+              applyOnlineStateSync(msg);
+            } else if (msg.type === 'throw_fx') {
+              const targetLocalId = mapRemoteSeatToLocal(msg.targetIdx, msg._youIndex ?? 0, state.players.length);
+              if (targetLocalId !== null) {
+                throwTargetPlayerId = targetLocalId;
+                launchThrowItem(msg.item, true);
+              }
+            }
+          },
+          onClose: () => {
+            if (state.onlineMode && state.screen === 'game') {
+              document.getElementById('disconnectBanner').classList.remove('hidden');
+            }
+          },
+          onError: () => {
+            showToast('Lỗi kết nối WebSocket tới Worker!', 'rose');
+          }
+        });
+        state.wsClient = client;
+        client.connect(state.roomCode, state.guestName, password);
+      }
+
+      function mapRemoteSeatToLocal(remoteIdx, youIdx, total) {
+        if (youIdx < 0) return remoteIdx;
+        return (remoteIdx - youIdx + total) % total;
+      }
+
+      function applyOnlineStateSync(msg) {
+        const total = msg.players.length;
+        const youIdx = msg.youIndex;
+        state.isOnlineHost = Boolean(msg.isHost);
+        state.roomCode = msg.roomCode || state.roomCode;
+        state.playerCount = Math.max(2, total);
+        state.roundNumber = msg.roundNumber || 0;
+        state.maxRounds = msg.maxRounds ?? 5;
+        state.phase = msg.phase === 'lobby' ? 'preparing' : msg.phase;
+        state.trickNumber = msg.trickNumber || 1;
+        state.firstTurnBanActive = Boolean(msg.firstTurnBanActive);
+        state.leadCombo = msg.leadCombo || null;
+        state.pendingJoinRequests = (msg.pendingApprovals || []).map(r => ({ id: r.sessionToken, name: r.name }));
+
+        // Rotate players so local user (youIdx) is always index 0
+        const rotated = [];
+        for (let offset = 0; offset < Math.max(1, total); offset++) {
+          const rIdx = youIdx >= 0 ? (youIdx + offset) % total : offset;
+          const rp = msg.players[rIdx];
+          if (!rp) continue;
+          rotated.push({
+            id: offset,
+            remoteIdx: rp.seatIndex,
+            name: rp.name + (rp.connected ? '' : ' (Offline)'),
+            isBot: offset !== 0,
+            hand: offset === 0 ? (msg.myHand || []) : new Array(rp.handCount).fill({ id: 'hidden' }),
+            wonCards: rp.wonCards || 0,
+            wonCardsList: rp.wonCardsList || [],
+            totalScore: rp.totalScore || 0,
+            roundScore: rp.roundScore || 0,
+            note: rp.note || ''
+          });
+        }
+        state.players = rotated;
+
+        if (youIdx >= 0 && total > 0) {
+          state.dealerIdx = mapRemoteSeatToLocal(msg.dealerIdx, youIdx, total);
+          state.turnIdx = mapRemoteSeatToLocal(msg.turnIdx, youIdx, total);
+          state.leadPlayerIdx = mapRemoteSeatToLocal(msg.leadPlayerIdx, youIdx, total);
+        }
+
+        // Map trickPlays
+        state.trickPlays = {};
+        Object.entries(msg.trickPlays || {}).forEach(([rStr, tp]) => {
+          const lIdx = mapRemoteSeatToLocal(Number(rStr), Math.max(0, youIdx), total);
+          const cards = (tp.cards && tp.cards.length)
+            ? tp.cards
+            : Array.from({ length: tp.count || 1 }, (_, k) => ({ id: 'back_' + lIdx + '_' + k, rank: 1, key: 'tot', han: '卒', color: 'black', short: 'Úp', name: 'Úp', strength: 0 }));
+          state.trickPlays[lIdx] = { cards, combo: tp.combo, status: tp.status };
+        });
+
+        // Sync Trash count
+        while (state.trashPile.length < (msg.trashCount || 0)) {
+          state.trashPile.push({ rot: Math.floor(Math.random()*70)-35, dx: Math.floor(Math.random()*20)-10, dy: Math.floor(Math.random()*12)-6 });
+        }
+        if ((msg.trashCount || 0) === 0) state.trashPile = [];
+
+        // Sync Chat
+        if (Array.isArray(msg.chat)) {
+          chatList.length = 0;
+          msg.chat.forEach(c => chatList.push(c));
+          const box = document.getElementById('chatMessages');
+          if (box) {
+            box.innerHTML = chatList.map(m => m.isSystem
+              ? `<div class="text-amber-300 font-semibold">★ ${m.text}</div>`
+              : `<div><strong class="text-emerald-300">${m.sender}:</strong> <span class="text-slate-100">${m.text}</span></div>`
+            ).join('');
+            box.scrollTop = box.scrollHeight;
+          }
+        }
+
+        // Show CHIA BÀI button for Host when in preparing/lobby/roundEnd and >= 2 players
+        const canHostDeal = state.isOnlineHost && (msg.phase === 'lobby' || msg.phase === 'preparing' || msg.phase === 'roundEnd') && total >= 2;
+        document.getElementById('btnHostStartDeal').classList.toggle('hidden', !canHostDeal);
+
+        if (msg.phase === 'roundEnd') {
+          showSummaryModal('');
+        }
+        renderAll();
       }
 
       // ============================================================
@@ -3148,8 +3306,56 @@
           });
         });
 
+
+        document.getElementById('btnStartOnline').addEventListener('click', async () => {
+          ensureAudio();
+          const wUrl = getWorkerUrl();
+          if (!wUrl || typeof window.TamCucOnlineClient !== 'function') {
+            showToast('Chưa có WORKER_URL trong frontend/config.js!', 'rose');
+            return;
+          }
+          const rawR = document.getElementById('selMatchRounds').value;
+          const maxRounds = rawR === 'custom' ? Math.max(1, Number(document.getElementById('inputCustomRounds').value) || 7) : Number(rawR);
+          const payload = {
+            maxPlayers: state.playerCount,
+            maxRounds,
+            password: document.getElementById('inputRoomPass').value.trim(),
+            scoreMode: state.scoreMode,
+            rules: {
+              bocCai: document.getElementById('optBocCai').checked,
+              firstTurnBan: document.getElementById('optFirstBan').checked,
+              trinhLangCounts1: document.getElementById('optTrinhLangCounts1').checked,
+              tuTuTrinh: document.getElementById('optTuTuTrinh').checked,
+              vay: document.getElementById('optVay').checked,
+              epKet: document.getElementById('optEpKet').checked,
+              soQuanTu: document.getElementById('optSoQuanTu').checked,
+              den: document.getElementById('optDen').checked
+            },
+            adminCfg: state.adminCfg
+          };
+          try {
+            showToast('Đang tạo phòng trên Cloudflare...', 'gold');
+            const tmpClient = new window.TamCucOnlineClient(wUrl);
+            const res = await tmpClient.createRoom(payload);
+            initOnlineClient(res.roomCode, payload.password);
+          } catch (err) {
+            showToast('Không kết nối được Worker! Kiểm tra lại URL.', 'rose');
+          }
+        });
+
+        document.getElementById('btnJoinOnline').addEventListener('click', () => {
+          ensureAudio();
+          const code = document.getElementById('inputJoinCode').value.trim().toUpperCase();
+          const pass = document.getElementById('inputJoinPass').value.trim();
+          if (!/^TC-\d{4}$/.test(code)) {
+            showToast('Mã bàn phải có dạng TC-1234!', 'rose');
+            return;
+          }
+          initOnlineClient(code, pass);
+        });
+
         document.getElementById('btnStartMatch').addEventListener('click', () => {
-          ensureAudio(); SFX.flip();
+          state.onlineMode = false; ensureAudio(); SFX.flip();
           const rawR = document.getElementById('selMatchRounds').value;
           state.maxRounds = rawR === 'custom' ? Math.max(1, Number(document.getElementById('inputCustomRounds').value) || 7) : Number(rawR);
           state.roomPass = document.getElementById('inputRoomPass').value.trim();
@@ -3193,6 +3399,7 @@
             }
             return;
           }
+          if (state.onlineMode && state.wsClient) { state.wsClient.send('play_cards', { cardIds: cards.map(c => c.id) }); state.selectedIds.clear(); renderHumanArea(); return; }
           submitPlay(0, cards, false);
         }
         function onHumanClear() { SFX.tap(); state.selectedIds.clear(); state.swapFirstCardId = null; renderHumanArea(); }
@@ -3227,10 +3434,10 @@
         document.getElementById('fanBtnSortMode').addEventListener('click', onToggleSortMode);
         document.getElementById('btnSortModeFlat').addEventListener('click', onToggleSortMode);
 
-        document.getElementById('btnRevealFlip').addEventListener('click', () => { if (state.phase === 'reveal_choice' && state.turnIdx === 0) applyRevealDecision(0, true); });
-        document.getElementById('btnRevealChui').addEventListener('click', () => { if (state.phase === 'reveal_choice' && state.turnIdx === 0) applyRevealDecision(0, false); });
+        document.getElementById('btnRevealFlip').addEventListener('click', () => { if (state.onlineMode && state.wsClient) { state.wsClient.send('reveal_decision', { flip: true }); return; } if (state.phase === 'reveal_choice' && state.turnIdx === 0) applyRevealDecision(0, true); });
+        document.getElementById('btnRevealChui').addEventListener('click', () => { if (state.onlineMode && state.wsClient) { state.wsClient.send('reveal_decision', { flip: false }); return; } if (state.phase === 'reveal_choice' && state.turnIdx === 0) applyRevealDecision(0, false); });
         document.getElementById('btnNextTrick').addEventListener('click', () => { SFX.tap(); if (state.nextTrickTimer) { clearInterval(state.nextTrickTimer); state.nextTrickTimer = null; } document.getElementById('btnNextTrick').classList.add('hidden'); state.trickNumber += 1; beginTrick(); });
-        document.getElementById('btnHostStartDeal').addEventListener('click', () => start5sDealingSequence());
+        document.getElementById('btnHostStartDeal').addEventListener('click', () => { if (state.onlineMode && state.wsClient) { state.wsClient.send('host_deal'); return; } start5sDealingSequence(); });
 
         document.getElementById('btnSkipKetWait').addEventListener('click', () => {
           if (state.ketTimer) { clearInterval(state.ketTimer); state.ketTimer = null; }
@@ -3281,6 +3488,7 @@
           document.getElementById('disconnectBanner').classList.remove('hidden');
         });
         document.getElementById('btnReconnect').addEventListener('click', () => {
+          if (state.onlineMode) { initOnlineClient(state.roomCode, state.roomPass); return; }
           document.getElementById('disconnectBanner').classList.add('hidden');
           showToast('Đã kết nối lại bàn chơi thành công!', 'emerald');
           renderAll();
@@ -3346,7 +3554,7 @@
         document.getElementById('btnShareRoom').addEventListener('click', () => {
           document.getElementById('shareCodeDisplay').textContent = state.roomCode;
           document.getElementById('sharePassDisplay').textContent = state.roomPass ? `Mật khẩu: ${state.roomPass}` : 'Mật khẩu: Không khóa';
-          document.getElementById('shareLinkInput').value = `https://tamcuc.game/room/${state.roomCode}`;
+          document.getElementById('shareLinkInput').value = `${location.origin}${location.pathname}?room=${state.roomCode}`;
           document.getElementById('shareModal').classList.remove('hidden');
         });
         document.getElementById('closeShare').addEventListener('click', () => document.getElementById('shareModal').classList.add('hidden'));
@@ -3517,7 +3725,7 @@
         document.getElementById('btnSendChat').addEventListener('click', () => {
           const inp = document.getElementById('chatInput');
           const v = inp.value.trim();
-          if (v) { pushChatMessage(state.guestName, v, false); inp.value = ''; SFX.tap(); }
+          if (v) { if (state.onlineMode && state.wsClient) { state.wsClient.send('chat', { text: v }); } else { pushChatMessage(state.guestName, v, false); } inp.value = ''; SFX.tap(); }
         });
         document.getElementById('chatInput').addEventListener('keydown', (e) => {
           if (e.key === 'Enter') document.getElementById('btnSendChat').click();

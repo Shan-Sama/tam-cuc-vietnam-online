@@ -1,5 +1,4 @@
-// Dán URL Cloudflare Worker của bạn sau khi chạy `npx wrangler deploy`
-// Ví dụ: 'https://tam-cuc-worker.ten-cua-ban.workers.dev'
+// URL Cloudflare Worker thực tế của bạn
 window.TAM_CUC_CONFIG = {
-  WORKER_URL: ''
+  WORKER_URL: 'https://tam-cuc-worker.hacmazmark-123.workers.dev'
 };
