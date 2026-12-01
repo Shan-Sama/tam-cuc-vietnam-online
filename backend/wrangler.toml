@@ -1,0 +1,12 @@
+name = "tam-cuc-worker"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[durable_objects]
+bindings = [
+  { name = "TAM_CUC_ROOM", class_name = "TamCucRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TamCucRoom"]

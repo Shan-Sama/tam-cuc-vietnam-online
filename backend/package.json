@@ -1,0 +1,16 @@
+{
+  "name": "tam-cuc-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Workers + SQLite Durable Objects backend cho game bài Tam Cúc Online (2-4 người)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260101.0",
+    "typescript": "^5.7.0",
+    "wrangler": "^4.0.0"
+  }
+}
