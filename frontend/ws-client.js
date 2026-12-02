@@ -39,15 +39,11 @@ window.TamCucOnlineClient = class TamCucOnlineClient {
     const res = await fetch(`${this.workerUrl}/api/rooms`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(options)
+      // Gửi kèm mã phiên cố định của máy này → chủ bàn vẫn giữ nguyên danh tính (không đổi tài khoản khi tạo bàn)
+      body: JSON.stringify(Object.assign({}, options, { hostToken: this.sessionToken }))
     });
     if (!res.ok) throw new Error('Không tạo được phòng');
-    const data = await res.json();
-    if (data.hostToken) {
-      this.sessionToken = data.hostToken;
-      try { localStorage.setItem('tamcuc_session_token', data.hostToken); } catch {}
-    }
-    return data;
+    return await res.json();
   }
 
   async roomInfo(roomCode) {

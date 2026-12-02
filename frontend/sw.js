@@ -1,7 +1,7 @@
 // Service Worker: lưu sẵn tài nguyên trên máy người chơi để mở game nhanh & mượt
 // - Ảnh quân bài, logo, ảnh Kết, font, thư viện CDN: cache-first (tải 1 lần, dùng mãi)
-// - index.html / config.js / ws-client.js: network-first (luôn lấy bản mới nhất, rớt mạng thì dùng bản đã lưu)
-const VERSION = 'tamcuc-v2.3.0';
+// - index.html / các file .js (config, ws-client, engine, bot-agent...): network-first (luôn lấy bản mới nhất, rớt mạng thì dùng bản đã lưu)
+const VERSION = 'tamcuc-v2.4.0';
 const ASSET_CACHE = VERSION + '-assets';
 const PAGE_CACHE = VERSION + '-pages';
 
@@ -10,9 +10,10 @@ const PRECACHE = [
   './index.html',
   './config.js',
   './ws-client.js',
+  './bot-agent.js', './engine.js', './local-room.js',
   './assets/logo.png',
   './assets/cards/tuong_red.jpg', './assets/cards/tuong_black.jpg',
-  './assets/cards/si_red.jpg', './assets/cards/si_black.jpg',
+  './assets/cards/si_red.jpg', './assets/cards/si_black.jpg', './assets/cards/si_black_nu.jpg',
   './assets/cards/tuongv_red.jpg', './assets/cards/tuongv_black.jpg',
   './assets/cards/xe_red.jpg', './assets/cards/xe_black.jpg',
   './assets/cards/phao_red.jpg', './assets/cards/phao_black.jpg',
@@ -40,7 +41,7 @@ self.addEventListener('activate', (event) => {
 
 function isPage(url) {
   return url.origin === self.location.origin &&
-    (url.pathname.endsWith('/') || url.pathname.endsWith('.html') || url.pathname.endsWith('config.js') || url.pathname.endsWith('ws-client.js'));
+    (url.pathname.endsWith('/') || url.pathname.endsWith('.html') || url.pathname.endsWith('.js'));
 }
 
 function isStaticAsset(url) {

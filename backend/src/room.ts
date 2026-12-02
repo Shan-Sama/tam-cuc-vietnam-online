@@ -1,9 +1,12 @@
 import { DurableObject } from 'cloudflare:workers';
+// Agent dùng chung với chế độ Bot (chỉ đọc đúng gói state_sync của người chơi đó — không nhìn bài nhà khác)
+import '../../frontend/bot-agent.js';
 import {
   Card, Combo, CardColor, RoomRules, AdminScoringConfig, DEFAULT_RULES,
   buildDeck, shuffle, sortHand, classifyCombo, isEligibleKetCombo, violatesFirstTurnBan,
-  findSpecial, comboStealsDealer, findVayPair, monoColorOf, getAllCombosOfSize, pickWeakestCards,
-  normalizeAdminCfg, computeRoundScores, validateSpecialSelection, hasAnySpecial
+  findSpecial, comboStealsDealer, findVay, monoColorOf, getAllCombosOfSize, pickWeakestCards,
+  normalizeAdminCfg, computeRoundScores, validateSpecialSelection, hasAnySpecial,
+  findDenPayer, TrickLogEntry, ketName
 } from './rules';
 
 // ============================================================
@@ -16,7 +19,7 @@ const FINAL_SINGLE_OPEN_MS = 1500; // Sau Vẩy Đôi: hạ úp lá cuối rồi
 const LEAD_TIMEOUT_MS = 30000;     // Nhà Cái gọi bài
 const ACT_TIMEOUT_MS = 20000;      // Úp bài / Bỏ bài khi Trình làng / Chọn bài Vẩy (đè hoặc bỏ)
 const REVEAL_TIMEOUT_MS = 15000;   // Từ lúc Cái mở quân: 15s cho cả làng Ngửa / Chui
-const OFFLINE_ACT_MS = 4000;       // Người mất kết nối → đánh hộ sau 4s để bàn không bị treo
+const LEFT_ACT_MS = 4000;          // Người chủ động rời bàn giữa ván → đánh hộ sau 4s (rớt mạng thì chờ hết giờ mặc định)
 const SUMMARY_VIEW_MS = 10000;     // Xem bảng tổng kết ván cũ 10s
 const AUTO_DEAL_MS = 60000;        // Sau đó đếm lùi 60s → tự chia bài, tránh treo bàn
 
@@ -41,6 +44,8 @@ interface SeatPlayer {
   totalScore: number;
   roundScore: number;
   note: string;
+  roundsPlayed: number;   // số ván đã được chia bài
+  left?: boolean;         // chủ động rời bàn giữa ván
 }
 
 interface PendingRequest { sessionToken: string; name: string; }
@@ -129,6 +134,9 @@ interface RoomState {
   seatVote: { requesterName: string; votes: Record<string, 'yes' | 'no' | 'pending'> } | null;
   locked: boolean;
   banned: string[];
+  needApproval: string[];                 // rời phòng khi chưa chơi ván nào → vào lại phải được duyệt
+  departedScores: Record<string, number>; // điểm của người đã rời (vào lại được giữ điểm)
+  trickLog: TrickLogEntry[];              // các nước thường trong ván (truy hồi luật Đền)
   roundEndAt: number;
   autoDealAt: number;
   updatedAt: number;
@@ -153,9 +161,12 @@ export class TamCucRoom extends DurableObject {
     r.adminCfg = normalizeAdminCfg(r.adminCfg);
     r.locked = Boolean(r.locked);
     r.banned = r.banned || [];
+    r.needApproval = r.needApproval || [];
+    r.departedScores = r.departedScores || {};
+    r.trickLog = r.trickLog || [];
     r.roundEndAt = r.roundEndAt || 0;
     r.autoDealAt = r.autoDealAt || 0;
-    r.players = (r.players || []).map(p => ({ ...p, wonCardsList: p.wonCardsList || [] }));
+    r.players = (r.players || []).map(p => ({ ...p, wonCardsList: p.wonCardsList || [], roundsPlayed: p.roundsPlayed ?? (r.roundNumber > 0 ? 1 : 0) }));
     r.actors = r.actors || [];
     r.fx = r.fx || [];
     r.fxSeq = r.fxSeq || 0;
@@ -192,7 +203,9 @@ export class TamCucRoom extends DurableObject {
         return Response.json({ ok: false, error: 'room_in_use' }, { status: 409 });
       }
       const body = await request.json() as Partial<RoomState> & { rules?: Partial<RoomRules>; adminCfg?: Partial<AdminScoringConfig> };
-      const hostToken = crypto.randomUUID();
+      // Chủ bàn dùng luôn mã phiên cố định của trình duyệt (không đổi danh tính khi tạo bàn)
+      const hostToken = (typeof (body as { hostToken?: unknown }).hostToken === 'string' && ((body as { hostToken?: string }).hostToken as string).length >= 8)
+        ? ((body as { hostToken?: string }).hostToken as string).slice(0, 64) : crypto.randomUUID();
       this.room = {
         roomCode: body.roomCode || 'TC-0000',
         password: (body.password || '').slice(0, 12),
@@ -239,6 +252,9 @@ export class TamCucRoom extends DurableObject {
         seatVote: null,
         locked: false,
         banned: [],
+        needApproval: [],
+        departedScores: {},
+        trickLog: [],
         roundEndAt: 0,
         autoDealAt: 0,
         updatedAt: Date.now()
@@ -305,6 +321,7 @@ export class TamCucRoom extends DurableObject {
     if (existing) {
       const wasOffline = !existing.connected;
       existing.connected = true;
+      existing.left = false;
       existing.name = name;
       if (wasOffline) this.pushSystemChat(`${name} đã kết nối lại bàn chơi.`);
       await this.save();
@@ -314,7 +331,7 @@ export class TamCucRoom extends DurableObject {
 
     if (r.players.length === 0) r.hostToken = token;
     const isHost = token === r.hostToken;
-    const wasBanned = r.banned.includes(token);
+    const wasBanned = r.banned.includes(token) || r.needApproval.includes(token);
     const canSitNow = (r.phase === 'lobby' || r.phase === 'roundEnd') && r.players.length < r.maxPlayers && !wasBanned;
 
     if (canSitNow || (isHost && r.players.length < 4)) {
@@ -338,10 +355,12 @@ export class TamCucRoom extends DurableObject {
       connected: true,
       hand: [],
       wonCardsList: [],
-      totalScore: 0,
+      totalScore: r.departedScores[token] ?? 0,
       roundScore: 0,
-      note: ''
+      note: '',
+      roundsPlayed: 0
     });
+    delete r.departedScores[token];
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
@@ -368,6 +387,8 @@ export class TamCucRoom extends DurableObject {
           if (reqIdx !== -1) {
             const [req] = r.pendingApprovals.splice(reqIdx, 1);
             if (msg.payload?.accept) {
+              r.needApproval = r.needApproval.filter(t => t !== req.sessionToken);
+              r.banned = r.banned.filter(t => t !== req.sessionToken);
               if ((r.phase === 'lobby' || r.phase === 'roundEnd') && r.players.length < 4) {
                 this.addPlayer(req.sessionToken, req.name);
                 this.pushSystemChat(`Chủ bàn đã duyệt ${req.name} vào bàn (${r.players.length} người).`);
@@ -380,9 +401,29 @@ export class TamCucRoom extends DurableObject {
         }
         break;
 
-      case 'leave_room':
-        if (pIdx !== -1 && (r.phase === 'lobby' || r.phase === 'roundEnd')) this.removePlayer(pIdx);
+      case 'leave_room': {
+        if (pIdx !== -1) {
+          const p = r.players[pIdx];
+          if (r.phase === 'lobby' || r.phase === 'roundEnd') {
+            // Chưa chơi ván nào mà rời → vào lại phải xin duyệt; đã chơi thì vào lại ngồi luôn (giữ điểm)
+            if (p.roundsPlayed === 0 && p.sessionToken !== r.hostToken && !r.needApproval.includes(p.sessionToken)) r.needApproval.push(p.sessionToken);
+            else r.departedScores[p.sessionToken] = p.totalScore;
+            this.removePlayer(pIdx);
+          } else {
+            // Đang giữa ván: giữ ghế, máy đánh hộ nhanh; vào lại là ngồi tiếp không cần duyệt
+            p.left = true;
+            p.connected = false;
+            this.pushSystemChat(`${p.name} rời bàn giữa ván (máy đánh hộ, vào lại được ngay).`);
+          }
+        } else {
+          const wq = r.waitingQueue.findIndex(q => q.sessionToken === meta.token);
+          const pa = r.pendingApprovals.findIndex(q => q.sessionToken === meta.token);
+          if (wq !== -1) r.waitingQueue.splice(wq, 1);
+          if (pa !== -1) r.pendingApprovals.splice(pa, 1);
+          if ((wq !== -1 || pa !== -1) && !r.needApproval.includes(meta.token)) r.needApproval.push(meta.token);
+        }
         break;
+      }
 
       case 'play_cards':
         if (pIdx !== -1) this.handlePlayCards(pIdx, ids);
@@ -489,7 +530,7 @@ export class TamCucRoom extends DurableObject {
     const p = this.room.players.find(x => x.sessionToken === meta.token);
     if (p && p.connected) {
       p.connected = false;
-      this.pushSystemChat(`${p.name} tạm mất kết nối (hệ thống đánh hộ để bàn không bị treo).`);
+      this.pushSystemChat(`${p.name} tạm mất kết nối — chờ nối lại (hết giờ máy mới đánh hộ).`);
       this.rescheduleForOffline();
       await this.commit();
     }
@@ -523,8 +564,9 @@ export class TamCucRoom extends DurableObject {
     const r = this.room!;
     if (!r.hardDeadline) return 0;
     let at = r.hardDeadline;
-    if (r.actors.some(i => r.players[i] && !r.players[i].connected)) {
-      at = Math.min(at, Math.max(Date.now() + 300, r.phaseStartedAt + OFFLINE_ACT_MS));
+    // Rớt mạng: vẫn chờ hết thời gian mặc định (không cướp quyền sớm). Chỉ người chủ động rời bàn mới đánh hộ nhanh.
+    if (r.actors.some(i => r.players[i] && r.players[i].left)) {
+      at = Math.min(at, Math.max(Date.now() + 300, r.phaseStartedAt + LEFT_ACT_MS));
     }
     return at;
   }
@@ -561,7 +603,7 @@ export class TamCucRoom extends DurableObject {
       case 'special_discard':
       case 'vay_counter': {
         const startPhase = r.phase as Phase;
-        const targets = r.actors.filter(i => hard || !r.players[i]?.connected);
+        const targets = r.actors.filter(i => hard || (r.players[i]?.left && Date.now() >= r.phaseStartedAt + LEFT_ACT_MS - 50));
         for (const i of targets) {
           if ((r.phase as Phase) !== startPhase) break; // Pha đã chuyển (ví dụ mọi người đã úp xong)
           if (!r.actors.includes(i)) continue;
@@ -577,8 +619,43 @@ export class TamCucRoom extends DurableObject {
     }
   }
 
-  /** Đánh hộ người treo máy / mất kết nối */
+  /** Đánh hộ người treo máy / mất kết nối — dùng agent (chỉ thấy thông tin công khai + bài của chính người đó) */
   private autoAct(idx: number) {
+    const r = this.room!;
+    const p = r.players[idx];
+    if (!p) return;
+    const agentLib = (globalThis as { TamCucAgent?: { create: () => { decide: (v: unknown) => { type: string; payload?: Record<string, unknown> } | null } } }).TamCucAgent;
+    if (agentLib) {
+      try {
+        const act = agentLib.create().decide(this.buildView(p.sessionToken));
+        if (act) {
+          const before = r.actors.includes(idx);
+          this.applyAction(idx, act.type, act.payload || {});
+          if (before && !r.actors.includes(idx)) return;
+          if (r.phase !== 'lead' && r.phase !== 'follow' && r.phase !== 'reveal_choice' && r.phase !== 'special_discard' && r.phase !== 'vay_counter') return;
+        }
+      } catch { /* rơi về cách đánh hộ đơn giản */ }
+    }
+    if (!r.actors.includes(idx)) return;
+    this.simpleAutoAct(idx);
+  }
+
+  /** Áp dụng 1 thao tác của người chơi (dùng cho agent đánh hộ) */
+  private applyAction(idx: number, type: string, payload: Record<string, unknown>) {
+    const ids = Array.isArray(payload.cardIds) ? (payload.cardIds as unknown[]).map(String) : [];
+    switch (type) {
+      case 'play_cards': this.handlePlayCards(idx, ids); break;
+      case 'reveal_decision': this.handleRevealDecision(idx, Boolean(payload.flip)); break;
+      case 'declare_special': this.declareSpecial(idx, ids); break;
+      case 'special_discard': this.handleSpecialDiscard(idx, ids); break;
+      case 'declare_trang': this.declareTrang(idx); break;
+      case 'vay': this.declareVay(idx); break;
+      case 'vay_counter': this.handleVayCounter(idx, ids); break;
+      case 'ha_quan': this.declareHaQuan(idx); break;
+    }
+  }
+
+  private simpleAutoAct(idx: number) {
     const r = this.room!;
     const p = r.players[idx];
     const n = r.players.length;
@@ -616,10 +693,11 @@ export class TamCucRoom extends DurableObject {
       return;
     }
     if (r.phase === 'vay_counter' && r.leadCombo) {
-      const best = getAllCombosOfSize(p.hand, 2, n)
-        .filter(c => c.combo.type === 'pair' && c.combo.strength > r.leadCombo!.strength)
+      const need = r.leadCombo.count;
+      const best = getAllCombosOfSize(p.hand, need, n)
+        .filter(c => c.combo.type === r.leadCombo!.type && c.combo.strength > r.leadCombo!.strength)
         .sort((a, b) => b.combo.strength - a.combo.strength)[0];
-      const cards = best ? best.cards : pickWeakestCards(p.hand, 2);
+      const cards = best ? best.cards : pickWeakestCards(p.hand, need);
       this.handleVayCounter(idx, cards.map(c => c.id));
     }
   }
@@ -703,8 +781,10 @@ export class TamCucRoom extends DurableObject {
     r.roundEndAt = 0;
     r.autoDealAt = 0;
 
+    r.trickLog = [];
     r.players.forEach((p, idx) => {
       p.seatIndex = idx;
+      p.roundsPlayed = (p.roundsPlayed || 0) + 1;
       p.hand = sortHand(deck.slice(idx * perPlayer, (idx + 1) * perPlayer));
       p.wonCardsList = [];
       p.roundScore = 0;
@@ -764,7 +844,7 @@ export class TamCucRoom extends DurableObject {
     if (r.phase === 'lead') {
       const isFinal = picked.length === player.hand.length;
       const combo = classifyCombo(picked, n, player.hand.length === 2 && picked.length === 2);
-      if (!combo || combo.type === 'quint') return;
+      if (!combo) return;
       if (violatesFirstTurnBan(picked, n, r.firstTurnBanActive)) return;
       if (r.rules.epKet && player.hand.length === 2 && picked.length !== 2 && isEligibleKetCombo(classifyCombo(player.hand, n, true))) return;
       if (r.rules.soQuanTu && player.hand.length === 2 && !classifyCombo(player.hand, n, true)) {
@@ -777,21 +857,23 @@ export class TamCucRoom extends DurableObject {
       r.leadCombo = combo;
       r.leadPlayerIdx = pIdx;
       r.trickKind = 'normal';
-      r.trickPlays = { [pIdx]: { cards: picked, combo, status: 'facedown' } };
-
-      const ketCall = isFinal && isEligibleKetCombo(combo);
-      this.pushFx('call', ketCall ? `Kết ${combo.label}!` : this.callText(combo.count), pIdx);
+      r.trickPlays = { [pIdx]: { cards: picked, combo, status: isFinal ? 'revealed' : 'facedown' } };
 
       if (isFinal) {
-        // Vòng Kết cuối: bài cả làng tự hạ xuống, chỉ việc bấm Đè hoặc Chui
+        // Nước cuối: Nhà Cái hạ NGỬA luôn & hô Kết; bài cả làng tự hạ úp xuống, chỉ việc bấm Ngửa (đè) hoặc Chui
+        const ketCall = isEligibleKetCombo(combo);
+        this.pushFx(ketCall ? 'ket' : 'call', ketCall ? `${ketName(combo.label)}!` : `Hạ ${combo.label}!`, pIdx);
         r.players.forEach((p, idx) => {
           if (idx === pIdx) return;
           const rem = p.hand.splice(0, p.hand.length);
           r.trickPlays[idx] = { cards: rem, combo: classifyCombo(rem, n, rem.length === 2), status: 'facedown' };
         });
-        this.setPhase('opening', [], OPEN_DELAY_MS);
+        const others = r.players.map((_, i) => i).filter(i => i !== pIdx && r.trickPlays[i] && r.trickPlays[i].cards.length > 0);
+        this.setPhase('reveal_choice', others, REVEAL_TIMEOUT_MS);
+        if (r.actors.length === 0) this.resolveTrick();
         return;
       }
+      this.pushFx('call', this.callText(combo.count), pIdx);
       this.setPhase('follow', r.players.map((_, i) => i).filter(i => i !== pIdx), ACT_TIMEOUT_MS);
       return;
     }
@@ -806,11 +888,13 @@ export class TamCucRoom extends DurableObject {
   }
 
   private callText(count: number): string {
+    // Chỉ hô Một / Đôi / Hai / Ba (+ "cây" hoặc số) — không dùng "Một đôi"
     const pools: Record<number, string[]> = {
-      1: ['Một cây!', 'Cóc!', 'Lẻ!'],
-      2: ['Đôi cây!', 'Hai cây!', 'Một đôi!'],
-      3: ['Ba cây!', 'Ba!'],
-      4: ['Bốn cây!']
+      1: ['Một!', 'Một cây!', '1 cây!'],
+      2: ['Đôi!', 'Hai cây!', '2 cây!'],
+      3: ['Ba!', 'Ba cây!', '3 cây!'],
+      4: ['Bốn cây!', '4 cây!'],
+      5: ['Năm cây!', '5 cây!']
     };
     const pool = pools[count] || [`${count} cây!`];
     return pool[Math.floor(Math.random() * pool.length)];
@@ -899,12 +983,14 @@ export class TamCucRoom extends DurableObject {
     const winCombo = r.trickPlays[winnerIdx]?.combo ?? null;
     r.trickWinnerIdx = winnerIdx;
     r.dealerIdx = winnerIdx;
+    const banBefore = r.firstTurnBanActive;
     if (r.trickKind === 'normal' && r.firstTurnBanActive) r.firstTurnBanActive = false;
 
     const isFinal = r.players.every(p => p.hand.length === 0);
     if (r.trickKind === 'normal' && winCombo) {
       if (!isFinal) {
         r.lastNonFinalTrick = { leadPlayerIdx: r.leadPlayerIdx, winnerIdx, winCombo, handsSnapshot: r.trickStartHands };
+        r.trickLog.push({ trick: r.trickNumber, leadIdx: r.leadPlayerIdx, winnerIdx, winCombo, hands: r.trickStartHands, banActive: banBefore });
         const ev: WinEvent = { playerIdx: winnerIdx, type: winCombo.type, strength: winCombo.strength, rank: winCombo.rank, color: String(winCombo.color), label: winCombo.label };
         r.earlyWinningEvents.push(ev);
         if (winCombo.color === 'red' && (winCombo.rank ?? 0) >= 5 && (winCombo.type === 'single' || winCombo.type === 'pair')) r.earlyHighRedEvents.push(ev);
@@ -934,35 +1020,9 @@ export class TamCucRoom extends DurableObject {
 
     let denPlayerIdx: number | null = null;
     let denReason = '';
-    const pre = r.lastNonFinalTrick;
-    if (!isOverridden && r.rules.den && pre && pre.winnerIdx === winnerIdx && pre.winCombo) {
-      const isKetLon = lc!.type === 'ketlon';
-      const ccwDist = (pid: number, start: number) => { const d = (pid - start + n) % n; return d === 0 ? n : d; };
-      // Ưu tiên 1: cầm quân chặn trên tay nhưng không ra bắt nước áp chót
-      const missed: Array<{ playerIdx: number; strength: number; label: string }> = [];
-      r.players.forEach((_, pid) => {
-        if (pid === winnerIdx) return;
-        const snap = pre.handsSnapshot[pid] || [];
-        const blockers = getAllCombosOfSize(snap, pre.winCombo.count, n)
-          .filter(c => c.combo.type === pre.winCombo.type && c.combo.strength > pre.winCombo.strength && (isKetLon || c.combo.color === 'red'))
-          .sort((a, b) => b.combo.strength - a.combo.strength);
-        if (blockers.length) missed.push({ playerIdx: pid, strength: blockers[0].combo.strength, label: blockers[0].combo.label });
-      });
-      if (missed.length) {
-        missed.sort((a, b) => b.strength - a.strength || ccwDist(a.playerIdx, pre.leadPlayerIdx) - ccwDist(b.playerIdx, pre.leadPlayerIdx));
-        denPlayerIdx = missed[0].playerIdx;
-        denReason = `${r.players[denPlayerIdx].name} cầm ${missed[0].label} không bắt ${pre.winCombo.label}${isKetLon ? ' (để Kết Lợn)' : ''}!`;
-      }
-      // Ưu tiên 2: xả quân chặn quá sớm
-      if (denPlayerIdx === null) {
-        const pool = isKetLon ? r.earlyWinningEvents : r.earlyHighRedEvents;
-        const early = pool.filter(ev => ev.playerIdx !== winnerIdx && ev.type === pre.winCombo.type && ev.strength > pre.winCombo.strength)
-          .sort((a, b) => b.strength - a.strength || ccwDist(a.playerIdx, pre.leadPlayerIdx) - ccwDist(b.playerIdx, pre.leadPlayerIdx));
-        if (early.length) {
-          denPlayerIdx = early[0].playerIdx;
-          denReason = `${r.players[denPlayerIdx].name} xả ${early[0].label} sớm để ${pre.winCombo.label} giành cái${isKetLon ? ' Kết Lợn' : ' Kết'}!`;
-        }
-      }
+    if (!isOverridden && r.rules.den) {
+      const den = findDenPayer(n, winnerIdx, lc!.type === 'ketlon', r.trickLog);
+      if (den) { denPlayerIdx = den.payerIdx; denReason = `${r.players[den.payerIdx].name} ${den.reason}!`; }
     }
     return { winnerIdx, loserIdx: isOverridden ? r.leadPlayerIdx : null, combo: winCombo, isOverridden, isRedTotOverBlackTot, denPlayerIdx, denReason };
   }
@@ -1007,8 +1067,8 @@ export class TamCucRoom extends DurableObject {
     const p = r.players[idx];
     if (!p) return false;
     if (!hasAnySpecial(p.hand, r.players.length, r.rules.tuTuTrinh)) return false;
-    if (r.trickNumber === 1 && (r.phase === 'lead' || r.phase === 'follow' || r.phase === 'opening')) return true;
-    return r.phase === 'lead' && r.dealerIdx === idx;
+    // Trình làng chỉ ở nước đầu tiên. Về sau nhà cầm Cái còn Tứ/Ngũ tử thì GỌI như bình thường (úp 4/5 lá)
+    return r.trickNumber === 1 && (r.phase === 'lead' || r.phase === 'follow' || r.phase === 'opening');
   }
 
   private isCounterAllowed(color: CardColor, ps: PendingSpecial): boolean {
@@ -1129,14 +1189,14 @@ export class TamCucRoom extends DurableObject {
     const r = this.room!;
     const p = r.players[idx];
     if (!r.rules.vay || r.phase !== 'lead' || r.dealerIdx !== idx || !r.actors.includes(idx)) return;
-    const vay = findVayPair(p.hand, r.players.length);
+    const vay = findVay(p.hand, r.players.length);
     if (!vay) return;
-    const ids = new Set(vay.pair.map(c => c.id));
+    const ids = new Set(vay.cards.map(c => c.id));
     p.hand = p.hand.filter(c => !ids.has(c.id));
     r.trickKind = 'vay';
     r.leadPlayerIdx = idx;
     r.leadCombo = vay.combo;
-    r.trickPlays = { [idx]: { cards: vay.pair, combo: vay.combo, status: 'revealed' } };
+    r.trickPlays = { [idx]: { cards: vay.cards, combo: vay.combo, status: 'revealed' } };
     this.pushFx('vay', `Vẩy ${vay.combo.label}!`, idx);
     this.setPhase('vay_counter', r.players.map((_, i) => i).filter(i => i !== idx), ACT_TIMEOUT_MS);
   }
@@ -1146,16 +1206,17 @@ export class TamCucRoom extends DurableObject {
     if (r.phase !== 'vay_counter' || !r.actors.includes(pIdx) || !r.leadCombo) return;
     const p = r.players[pIdx];
     const picked = this.pickFromHand(p, cardIds);
-    if (!picked || picked.length !== 2) return;
+    const need = r.leadCombo.count;
+    if (!picked || picked.length !== need) return;
     const ids = new Set(picked.map(c => c.id));
     p.hand = p.hand.filter(c => !ids.has(c.id));
     const c = classifyCombo(picked, r.players.length, false);
-    if (c && c.type === 'pair' && c.strength > r.leadCombo.strength) {
+    if (c && c.type === r.leadCombo.type && c.strength > r.leadCombo.strength) {
       r.trickPlays[pIdx] = { cards: picked, combo: c, status: 'revealed' };
       this.pushFx('counter', `Đè ${c.label}!`, pIdx);
     } else {
       r.trickPlays[pIdx] = { cards: picked, combo: null, status: 'chui' };
-      r.trashCount += 2;
+      r.trashCount += need;
     }
     r.actors = r.actors.filter(i => i !== pIdx);
     if (r.actors.length === 0) this.resolveTrick();
@@ -1290,14 +1351,22 @@ export class TamCucRoom extends DurableObject {
   private broadcastState() {
     const r = this.room;
     if (!r) return;
-    const n = r.players.length;
     for (const ws of this.ctx.getWebSockets()) {
       const meta = ws.deserializeAttachment() as { token: string } | null;
-      const myToken = meta?.token || '';
+      try { ws.send(JSON.stringify(this.buildView(meta?.token || ''))); } catch {}
+    }
+  }
+
+  /** Gói trạng thái mà 1 người chơi được phép thấy (dùng cho socket & agent đánh hộ) */
+  private buildView(myToken: string) {
+      const r = this.room!;
+      const n = r.players.length;
       const myIdx = r.players.findIndex(p => p.sessionToken === myToken);
       const me = myIdx !== -1 ? r.players[myIdx] : null;
       const isLeadTurn = r.phase === 'lead' && r.actors.includes(myIdx);
-
+      const leadPlay = r.trickPlays[r.leadPlayerIdx];
+      // Bài Cái úp chưa mở: chỉ cho biết số lá / loại bộ, không lộ quân (trừ chính Nhà Cái)
+      const leadVisible = !leadPlay || leadPlay.status !== 'facedown' || r.leadPlayerIdx === myIdx;
       const payload = {
         type: 'state_sync',
         serverNow: Date.now(),
@@ -1322,7 +1391,7 @@ export class TamCucRoom extends DurableObject {
         phase: r.phase,
         dealerIdx: r.dealerIdx,
         leadPlayerIdx: r.leadPlayerIdx,
-        leadCombo: r.leadCombo,
+        leadCombo: r.leadCombo && !leadVisible ? { type: r.leadCombo.type, count: r.leadCombo.count } : r.leadCombo,
         trickNumber: r.trickNumber,
         trickKind: r.trickKind,
         trickWinnerIdx: r.trickWinnerIdx,
@@ -1335,7 +1404,7 @@ export class TamCucRoom extends DurableObject {
         can: {
           special: myIdx !== -1 && this.canDeclareSpecial(myIdx),
           trang: myIdx !== -1 && this.canDeclareTrang(myIdx),
-          vay: isLeadTurn && r.rules.vay && r.dealerIdx === myIdx && !!me && !!findVayPair(me.hand, n),
+          vay: isLeadTurn && r.rules.vay && r.dealerIdx === myIdx && !!me && !!findVay(me.hand, n),
           haQuan: isLeadTurn && r.rules.soQuanTu && !!me && me.hand.length === 2 && !classifyCombo(me.hand, n, true)
         },
         pendingSpecial: r.pendingSpecial,
@@ -1354,6 +1423,7 @@ export class TamCucRoom extends DurableObject {
           seatIndex: p.seatIndex,
           name: p.name,
           connected: p.connected,
+          left: Boolean(p.left),
           handCount: p.hand.length,
           wonCards: p.wonCardsList.length,
           wonCardsList: p.wonCardsList,
@@ -1378,7 +1448,6 @@ export class TamCucRoom extends DurableObject {
             })
         )
       };
-      try { ws.send(JSON.stringify(payload)); } catch {}
-    }
+      return payload;
   }
 }

@@ -20,7 +20,11 @@ tam-cuc-online-cloudflare/
 │   ├── index.html            # Giao diện chiếu bài (nhẹ, gọi ảnh từ ./assets/)
 │   ├── config.js             # Cấu hình URL Cloudflare Worker (1 dòng)
 │   ├── ws-client.js          # WebSocket: ping 20s, tự nối lại 1.2s→6s, báo icon sóng
+│   ├── bot-agent.js          # Trí tuệ Bot dùng chung (Bot trên máy + server đánh hộ) — chỉ thấy bài công khai
+│   ├── engine.js             # Engine server đóng gói cho chế độ chơi với Bot (TỰ SINH — không sửa tay)
+│   ├── local-room.js         # Bàn chơi với Bot chạy ngay trên trình duyệt bằng engine.js
 │   └── sw.js                 # Service Worker: lưu sẵn ảnh/font trên máy người chơi
+├── tools/                    # build-engine.mjs: sinh lại frontend/engine.js từ backend/src
 └── README.md
 ```
 
@@ -42,6 +46,19 @@ git push
 Kiểm tra server: mở `<WORKER_URL>/api/health` → thấy `"version":"2.3.0"` là đã chạy bản mới.
 
 ## Nhật ký phiên bản
+
+### v2.4.0
+* **Nút KẾT duy nhất ở nước cuối:** cả tay là 1 bộ → nút đổi thành `KẾT`, bấm là hạ **ngửa luôn** và hô Kết (không úp rồi mới ngửa). Các nhà khác tự hạ úp phần bài còn lại, chỉ việc Ngửa đè hoặc Chui.
+* **Trình làng chỉ ở nước đầu tiên.** Giữa ván nhà cầm Cái còn Tứ/Ngũ tử thì **GỌI** bình thường (úp 4/5 lá), nhà khác có bộ to hơn cũng úp xuống bắt.
+* **Vẩy Ba:** Nhà Cái còn 4 lá = Bộ ba (Tướng-Sỹ-Tượng / Xe-Pháo-Mã) + 1 lẻ → `VẨY BA` (như Vẩy Đôi, các nhà chọn 3 lá để đè hoặc bỏ). Nút VẨY nằm bên phải, chỗ nút Trình làng.
+* **Tên gọi:** Mã/Pháo/Xe hồng; Tượng = Tịnh (hồng/vàng/thâm/mù); Sỹ thâm/mù; Mã mù; bàn 3 người Sỹ ông / **Sỹ bà** (tranh Nữ Sỹ riêng). Bộ ba Ông / Bà / đỏ / đen. "Kết Lợn" không còn bị lặp chữ.
+* **Luật Đền mới:** truy hồi từ nước gần Kết nhất (trong chuỗi các nước nhà Kết giữ Cái): ai cầm bộ đỏ to hơn mà không ra bắt thì bị đền, rồi mới xét người xả Hàng Đỏ sớm. Đơn Tượng đỏ không tính đền; đôi Tượng đỏ vẫn tính. Nhà bị đền trả `(n−1)×(Kết−Bình)`, mọi nhà vẫn tính được/thiếu riêng — tổng luôn = 0.
+* **Gọi bài:** chỉ hô Một / Đôi / Hai / Ba (+ cây hoặc số), bỏ "Một đôi"; chữ gọi to, viền đậm, giữ ~2,3s. Đang cầm Cái tới lượt gọi → sau quạt bài phát sáng nhấp nháy.
+* **Bot & đánh hộ:** chế độ Bot chạy đúng engine server ngay trên máy; mỗi Bot là 1 agent chỉ nhận đúng gói dữ liệu của người chơi đó (bài mình + bài đã ngửa/đã ăn). Server đánh hộ người hết giờ bằng cùng agent. Bài Cái úp chưa mở không còn lộ loại/độ mạnh cho nhà khác.
+* **Xếp bài tự động** theo kinh nghiệm: bộ ba, đôi, tốt, lẻ (Xe-Pháo-Mã dính đôi Mã → giữ bộ ba, dính đôi Xe → giữ đôi Xe, đôi Pháo 50/50).
+* **Danh tính:** chủ bàn giữ nguyên mã phiên khi tạo bàn; rời phòng khi chưa chơi ván nào → vào lại phải được duyệt; đang chơi dở thì vào lại ngồi luôn (giữ điểm). Rớt mạng chờ hết thời gian mặc định mới đánh hộ. Hồ sơ có nút tạo tài khoản mới.
+* **Giao diện:** bỏ thông báo hệ thống khỏi ô chat nhỏ (chỉ tin người chơi, nằm bên phải, tự mờ); quân đã ăn không che/bị che bởi quạt; quân ăn nhà đối diện co sát lại; quạt giữ cỡ bài lúc chia; tên bộ trên đầu ô bài; avatar tên 2 dòng + mã; bảng tổng kết cố định cột tên, kéo ngang; chống copy chữ/ảnh quân bài (trừ chat & mã bàn).
+* Khi sửa `backend/src/room.ts` hoặc `rules.ts` sau này: chạy `npm i --no-save esbuild && node tools/build-engine.mjs` để sinh lại `frontend/engine.js` cho chế độ Bot.
 
 **v2.3.0**
 - Mọi thao tác đều có thời gian mặc định, hết giờ máy tự quyết (Online do server, chơi với Bot do máy mình): Nhà Cái gọi bài 30s • Úp bài 20s • Ngửa/Chui 15s tính từ lúc Cái mở quân • Bỏ bài khi Trình làng 20s • Đè/Bỏ đôi khi Vẩy 20s.

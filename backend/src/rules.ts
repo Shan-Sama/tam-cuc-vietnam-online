@@ -97,13 +97,33 @@ export const BINH: Record<number, number> = { 2: 8, 3: 3, 4: 2 };
 /** Số lá trên tay mỗi nhà */
 export const HAND_SIZE: Record<number, number> = { 2: 16, 3: 9, 4: 8 };
 
+/**
+ * Tên gọi dân gian (dùng cho thoại & hiển thị ngẫu nhiên). Tên đầu tiên là tên hiển thị chính.
+ * Tượng còn gọi là Tịnh. Bàn 3 người: Sỹ đỏ = Sỹ ông, Sỹ đen = Sỹ bà.
+ */
+export const CARD_ALIASES: Record<string, { red: string[]; black: string[] }> = {
+  tuong:  { red: ['Tướng ông'], black: ['Tướng bà'] },
+  si:     { red: ['Sỹ điều', 'Sỹ đỏ', 'Sỹ hồng'], black: ['Sỹ thâm', 'Sỹ đen', 'Sỹ mù'] },
+  tuongv: { red: ['Tượng hồng', 'Tượng đỏ', 'Tượng vàng', 'Tịnh hồng'], black: ['Tượng thâm', 'Tượng đen', 'Tượng mù', 'Tịnh thâm'] },
+  xe:     { red: ['Xe hồng', 'Xe đỏ'], black: ['Xe đen'] },
+  phao:   { red: ['Pháo hồng', 'Pháo đỏ'], black: ['Pháo đen'] },
+  ma:     { red: ['Mã hồng', 'Mã đỏ'], black: ['Mã đen', 'Mã mù'] },
+  tot:    { red: ['Tốt đỏ'], black: ['Tốt đen'] }
+};
+export const THREE_PLAYER_SI_NAMES = { red: 'Sỹ ông', black: 'Sỹ bà' };
+
+/** Ghép "Kết" trước tên bộ mà không bị lặp ("Kết Kết Lợn") */
+export function ketName(label: string): string {
+  return /^kết\b/i.test(label) ? label : 'Kết ' + label;
+}
+
 const RANKS = [
   { rank: 7, key: 'tuong',  han: '將', redName: 'Tướng ông', blackName: 'Tướng bà',  short: 'Tướng', count: 1 },
   { rank: 6, key: 'si',     han: '士', redName: 'Sỹ điều',   blackName: 'Sỹ thâm',   short: 'Sỹ',    count: 2 },
   { rank: 5, key: 'tuongv', han: '象', redName: 'Tượng hồng',blackName: 'Tượng thâm',short: 'Tượng', count: 2 },
-  { rank: 4, key: 'xe',     han: '車', redName: 'Xe đỏ',     blackName: 'Xe đen',    short: 'Xe',    count: 2 },
-  { rank: 3, key: 'phao',   han: '砲', redName: 'Pháo đỏ',   blackName: 'Pháo đen',  short: 'Pháo',  count: 2 },
-  { rank: 2, key: 'ma',     han: '馬', redName: 'Mã đỏ',     blackName: 'Mã đen',    short: 'Mã',    count: 2 },
+  { rank: 4, key: 'xe',     han: '車', redName: 'Xe hồng',   blackName: 'Xe đen',    short: 'Xe',    count: 2 },
+  { rank: 3, key: 'phao',   han: '砲', redName: 'Pháo hồng', blackName: 'Pháo đen',  short: 'Pháo',  count: 2 },
+  { rank: 2, key: 'ma',     han: '馬', redName: 'Mã hồng',   blackName: 'Mã đen',    short: 'Mã',    count: 2 },
   { rank: 1, key: 'tot',    han: '卒', redName: 'Tốt đỏ',    blackName: 'Tốt đen',   short: 'Tốt',   count: 5 }
 ];
 
@@ -133,7 +153,7 @@ export function buildDeck(playerCount: number): Card[] {
           han: r.han,
           color,
           short: r.short,
-          name: color === 'red' ? r.redName : r.blackName,
+          name: (playerCount === 3 && r.key === 'si') ? THREE_PLAYER_SI_NAMES[color] : (color === 'red' ? r.redName : r.blackName),
           strength: r.rank * 2 + (color === 'red' ? 1 : 0)
         });
       }
@@ -179,7 +199,7 @@ export function classifyCombo(cards: Card[], playerCount = 4, allowKetLon = fals
   }
   if (n === 2) {
     if (allowKetLon && isKetLonPair(cards, playerCount)) {
-      return { type: 'ketlon', count: 2, color: 'mixed', rank: c0.rank, strength: 99, label: 'Kết Lợn (' + (playerCount === 3 ? 'Đôi Sỹ' : 'Đôi Tướng') + ')' };
+      return { type: 'ketlon', count: 2, color: 'mixed', rank: c0.rank, strength: 99, label: 'Kết Lợn' };
     }
     if (sameColor && cards[1].rank === c0.rank) {
       return { type: 'pair', count: 2, color: c0.color, rank: c0.rank, strength: c0.strength, label: 'Đôi ' + c0.name };
@@ -189,10 +209,10 @@ export function classifyCombo(cards: Card[], playerCount = 4, allowKetLon = fals
   if (n === 3 && sameColor) {
     const ranks = cards.map(c => c.rank).sort((a, b) => b - a);
     if (ranks[0] === 7 && ranks[1] === 6 && ranks[2] === 5) {
-      return { type: 'triple', subType: 'tst', count: 3, color: c0.color, strength: c0.color === 'red' ? 4 : 3, label: 'Bộ ba Tướng-Sỹ-Tượng ' + colorName };
+      return { type: 'triple', subType: 'tst', count: 3, color: c0.color, strength: c0.color === 'red' ? 4 : 3, label: c0.color === 'red' ? 'Bộ ba Ông' : 'Bộ ba Bà' };
     }
     if (ranks[0] === 4 && ranks[1] === 3 && ranks[2] === 2) {
-      return { type: 'triple', subType: 'xpm', count: 3, color: c0.color, strength: c0.color === 'red' ? 2 : 1, label: 'Bộ ba Xe-Pháo-Mã ' + colorName };
+      return { type: 'triple', subType: 'xpm', count: 3, color: c0.color, strength: c0.color === 'red' ? 2 : 1, label: c0.color === 'red' ? 'Bộ ba đỏ' : 'Bộ ba đen' };
     }
     return null;
   }
@@ -283,19 +303,34 @@ export function comboStealsDealer(combo: Combo | null, playerCount: number): boo
   return playerCount === 3 && combo.type === 'quad' && combo.color === 'black';
 }
 
-export function findVayPair(hand: Card[], playerCount: number): { pair: Card[]; combo: Combo; single: Card } | null {
-  if (hand.length !== 3) return null;
-  for (let i = 0; i < 3; i++) {
-    for (let j = i + 1; j < 3; j++) {
-      const pair = [hand[i], hand[j]];
-      const combo = classifyCombo(pair, playerCount, false);
-      if (combo && combo.type === 'pair') {
-        const single = hand.find((_, k) => k !== i && k !== j)!;
-        return { pair, combo, single };
+/**
+ * Vẩy: Nhà Cái còn đúng 1 bộ + 1 lá lẻ.
+ * - 3 lá = Đôi + 1 lẻ → Vẩy Đôi
+ * - 4 lá = Bộ ba (Tướng-Sỹ-Tượng hoặc Xe-Pháo-Mã) + 1 lẻ → Vẩy Ba
+ */
+export function findVay(hand: Card[], playerCount: number): { cards: Card[]; combo: Combo; single: Card } | null {
+  if (hand.length === 3) {
+    for (let i = 0; i < 3; i++) {
+      for (let j = i + 1; j < 3; j++) {
+        const pair = [hand[i], hand[j]];
+        const combo = classifyCombo(pair, playerCount, false);
+        if (combo && combo.type === 'pair') return { cards: pair, combo, single: hand.find((_, k) => k !== i && k !== j)! };
       }
     }
   }
+  if (hand.length === 4) {
+    for (let skip = 0; skip < 4; skip++) {
+      const tri = hand.filter((_, k) => k !== skip);
+      const combo = classifyCombo(tri, playerCount, false);
+      if (combo && combo.type === 'triple') return { cards: tri, combo, single: hand[skip] };
+    }
+  }
   return null;
+}
+/** Giữ tên cũ cho tương thích */
+export function findVayPair(hand: Card[], playerCount: number) {
+  const v = findVay(hand, playerCount);
+  return v ? { pair: v.cards, combo: v.combo, single: v.single } : null;
 }
 
 /** Toàn bộ bài chia ra cùng 1 màu (toàn Đỏ hoặc toàn Đen) */
@@ -423,7 +458,7 @@ export function computeRoundScores(inp: ScoreInput): ScoreResult {
       }
       scores[w] = gain;
       notes[w] = `Thắng ${label} (k=${k}, +${gain})`;
-      summary = `${names[w]} ${ket.isOverridden ? 'Đè' : 'Kết'} ${label} (${k}đ)`;
+      summary = `${names[w]} ${ket.isOverridden ? 'Đè ' + label : ketName(label)} (${k}đ)`;
     } else {
       const P = ket.payerIdx;
       const bonus = Math.max(0, (n - 1) * (k - x));
@@ -434,7 +469,7 @@ export function computeRoundScores(inp: ScoreInput): ScoreResult {
       for (let i = 0; i < n; i++) if (i !== w && i !== P) notes[i] = `Được đền Kết • Bình ${won[i] - x >= 0 ? '+' : ''}${won[i] - x}`;
       summary = ket.payerKind === 'de'
         ? `${names[w]} Đè ${label} — ${names[P]} đền cả bàn (${bonus}đ)`
-        : `${names[w]} Kết ${label} — ${names[P]} bị ĐỀN (${bonus}đ)`;
+        : `${names[w]} ${ketName(label)} — ${names[P]} bị ĐỀN (${bonus}đ)`;
     }
   } else {
     const b = getModernKetBonus(ket.combo, n, cfg);
@@ -442,13 +477,84 @@ export function computeRoundScores(inp: ScoreInput): ScoreResult {
     scores[w] += total; notes[w] += ` • Kết +${total}`;
     if (ket.payerIdx === null) {
       for (let i = 0; i < n; i++) if (i !== w) { scores[i] -= b; notes[i] += ` • Kết −${b}`; }
-      summary = `${names[w]} ${ket.isOverridden ? 'Đè' : 'Kết'} ${label} (+${b}đ/nhà)`;
+      summary = `${names[w]} ${ket.isOverridden ? 'Đè ' + label : ketName(label)} (+${b}đ/nhà)`;
     } else {
       const P = ket.payerIdx;
       scores[P] -= total; notes[P] += ` • ${ket.payerKind === 'de' ? 'Bị đè' : 'Bị ĐỀN'} −${total}`;
-      summary = `${names[w]} ${ket.payerKind === 'de' ? 'Đè' : 'Kết'} ${label} — ${names[P]} ${ket.payerKind === 'de' ? 'đền' : 'bị ĐỀN'} ${total}đ`;
+      summary = `${names[w]} ${ket.payerKind === 'de' ? 'Đè ' + label : ketName(label)} — ${names[P]} ${ket.payerKind === 'de' ? 'đền' : 'bị ĐỀN'} ${total}đ`;
     }
   }
   return { scores, notes, summary };
 }
 
+
+// ============================================================
+// LUẬT ĐỀN (truy hồi từ nước gần Kết nhất)
+// ============================================================
+export interface TrickLogEntry {
+  trick: number;
+  leadIdx: number;
+  winnerIdx: number;
+  winCombo: Combo;
+  /** Bài trên tay từng nhà lúc bắt đầu lượt (trước khi đánh) */
+  hands: Record<number, Card[]>;
+  banActive: boolean;
+}
+
+/** Bộ chặn được tính Đền: Hàng Đỏ (riêng đơn Tượng đỏ không tính; Đôi Tượng đỏ vẫn tính). Kết Lợn: mọi quân. */
+export function isDenBlocker(combo: Combo, isKetLon: boolean): boolean {
+  if (isKetLon) return true;
+  if (combo.color !== 'red') return false;
+  if (combo.type === 'single' && combo.rank === 5) return false;
+  return true;
+}
+
+/** Quân Hàng Đỏ cao đã xả sớm (Tướng ông, Sỹ đỏ; Đôi Tượng đỏ / Đôi Sỹ đỏ). Đơn Tượng đỏ không tính. */
+function isEarlyHighRed(combo: Combo): boolean {
+  if (combo.color !== 'red') return false;
+  if (combo.type === 'single') return (combo.rank ?? 0) >= 6;
+  if (combo.type === 'pair') return (combo.rank ?? 0) >= 5;
+  return false;
+}
+
+/**
+ * Tìm nhà bị Đền khi Nhà B Kết thành công (không bị đè).
+ * 1) Truy hồi từ nước gần Kết nhất trở về trước (chỉ trong chuỗi các nước B liên tục giữ Cái):
+ *    ở mỗi nước, nhà nào cầm bộ chặn (to hơn bộ B dùng giành Cái) mà không ra bắt → bị đền.
+ *    Nhiều nhà cùng nước: ai giữ bộ to hơn bị đền trước; bằng nhau tính vòng từ nhà gọi nước đó.
+ * 2) Không có thì xét nhà đã xả Hàng Đỏ cao ăn sớm ở các nước trước, để B dùng bộ cùng loại nhỏ hơn giành Cái.
+ */
+export function findDenPayer(n: number, ketWinner: number, isKetLon: boolean, log: TrickLogEntry[]): { payerIdx: number; reason: string } | null {
+  const streak: number[] = [];
+  for (let i = log.length - 1; i >= 0; i--) {
+    if (log[i].winnerIdx === ketWinner) streak.push(i); else break;
+  }
+  if (!streak.length) return null;
+  const ccwDist = (pid: number, start: number) => { const d = (pid - start + n) % n; return d === 0 ? n : d; };
+  for (const ti of streak) {
+    const t = log[ti];
+    const cands: Array<{ pid: number; strength: number; label: string }> = [];
+    for (let pid = 0; pid < n; pid++) {
+      if (pid === ketWinner) continue;
+      const snap = t.hands[pid] || [];
+      const blockers = getAllCombosOfSize(snap, t.winCombo.count, n)
+        .filter(c => c.combo.type === t.winCombo.type && c.combo.strength > t.winCombo.strength && isDenBlocker(c.combo, isKetLon) && !violatesFirstTurnBan(c.cards, n, t.banActive))
+        .sort((a, b) => b.combo.strength - a.combo.strength);
+      if (blockers.length) cands.push({ pid, strength: blockers[0].combo.strength, label: blockers[0].combo.label });
+    }
+    if (cands.length) {
+      cands.sort((a, b) => b.strength - a.strength || ccwDist(a.pid, t.leadIdx) - ccwDist(b.pid, t.leadIdx));
+      return { payerIdx: cands[0].pid, reason: `cầm ${cands[0].label} không bắt ${t.winCombo.label} (lượt ${t.trick})` };
+    }
+  }
+  for (const ti of streak) {
+    const t = log[ti];
+    const early = log.slice(0, ti)
+      .filter(e => e.winnerIdx !== ketWinner && e.winCombo.type === t.winCombo.type && e.winCombo.strength > t.winCombo.strength && (isKetLon || isEarlyHighRed(e.winCombo)))
+      .sort((a, b) => b.winCombo.strength - a.winCombo.strength || ccwDist(a.winnerIdx, t.leadIdx) - ccwDist(b.winnerIdx, t.leadIdx));
+    if (early.length) {
+      return { payerIdx: early[0].winnerIdx, reason: `xả ${early[0].winCombo.label} sớm (lượt ${early[0].trick}) để ${t.winCombo.label} giành Cái` };
+    }
+  }
+  return null;
+}
