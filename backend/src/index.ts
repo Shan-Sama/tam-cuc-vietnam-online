@@ -23,7 +23,7 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === '/api/health') {
-      return Response.json({ status: 'ok', service: 'tam-cuc-worker', version: '2.0.0' }, { headers: CORS_HEADERS });
+      return Response.json({ status: 'ok', service: 'tam-cuc-worker', version: '2.1.0' }, { headers: CORS_HEADERS });
     }
 
     // Tạo phòng mới: POST /api/rooms (thử lại nếu trùng mã phòng đang có người chơi)

@@ -39,9 +39,20 @@ git commit -m "Mo ta thay doi"
 git push
 ```
 
-Kiểm tra server: mở `<WORKER_URL>/api/health` → thấy `"version":"2.0.0"` là đã chạy bản mới.
+Kiểm tra server: mở `<WORKER_URL>/api/health` → thấy `"version":"2.1.0"` là đã chạy bản mới.
 
 ## Nhật ký phiên bản
+
+**v2.1.0**
+- Công thức điểm zero-sum chuẩn: Truyền thống mỗi nhà thua trả (k − quân ăn), nhà thắng nhận (n−1)k + a − T. Đè Tốt Đỏ / Đền Hàng Đỏ: nhà bị phạt trả thay cả bàn phần Kết (n−1)(k − Bình), các nhà khác chỉ tính được/thiếu so với Bình.
+- Bảng điểm Kết mặc định mới, Truyền thống tách theo Tay 2 / Tay 3 / Tay 4, Hiện đại 1 cột thưởng/nhà (kể cả Ăn toàn Đen/Đỏ, Kết Lợn).
+- Chủ bàn chỉnh **Cài đặt bàn** ngay trong phòng giữa các ván: chế độ điểm, số ván, luật, điểm Kết, khóa bàn, mật khẩu.
+- Một nút CHIA BÀI duy nhất giữa bàn; tổng kết tự đóng sau 10s, đếm lùi 60s rồi server tự chia (tránh treo bàn).
+- Quạt bài: mép trên mỗi quân lộ đủ tên + chữ Hán, tự co cỡ bài vừa màn hình; điện thoại dọc nhiều bài xòe 2 hàng. Không xòe lại khi người khác thao tác.
+- Trình làng phải tự chọn đúng 4/5 Tốt; có Ngũ tử mà chỉ trình Tứ tử thì được cảnh báo (không cướp cái); được trình nhiều bộ ở các lượt khác nhau.
+- Luôn được Ngửa bài (bộ không hợp lệ thì ngửa cho vui, không tính ăn). Thoại: chỉ hô "… đây / … ăn rồi / Đè …" khi to hơn thật; Chui: "Chui / Trẩm / Đi / Cho ăn / Bỏ".
+- Người được duyệt giữa ván xem bàn và chờ ván sau (chip mờ ở góc bàn); Chủ bàn kick người treo khi hết ván; tên hiển thị kèm mã `#xxxx` cố định theo trình duyệt.
+- Chat nổi mở từ nút 💬 trên điện thoại/iPad (không che ghế hay bài); ném/tặng đồ không ghi vào chat; bỏ số quân ăn ở avatar của mình.
 
 **v2.0.0**
 - Mức Bình cố định theo số người: Tay 2 = 8 lá, Tay 3 = 3 lá, Tay 4 = 2 lá (`Điểm ván thường = Quân ăn − Bình`, tổng bàn = 0).

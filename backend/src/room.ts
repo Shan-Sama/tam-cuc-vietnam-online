@@ -1,9 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  Card, Combo, CardColor, RoomRules, AdminScoringConfig, DEFAULT_ADMIN_CFG, DEFAULT_RULES, BINH,
+  Card, Combo, CardColor, RoomRules, AdminScoringConfig, DEFAULT_RULES,
   buildDeck, shuffle, sortHand, classifyCombo, isEligibleKetCombo, violatesFirstTurnBan,
   findSpecial, comboStealsDealer, findVayPair, monoColorOf, getAllCombosOfSize, pickWeakestCards,
-  getTraditionalKetPoints, getModernKetBonus, getTrangPerHouse
+  normalizeAdminCfg, computeRoundScores, validateSpecialSelection, hasAnySpecial
 } from './rules';
 
 // ============================================================
@@ -16,6 +16,12 @@ const LEAD_TIMEOUT_MS = 60000;     // Cái treo máy quá lâu → tự đánh h
 const ACT_TIMEOUT_MS = 35000;      // Úp / Bỏ bài quá lâu → tự đánh hộ
 const REVEAL_TIMEOUT_MS = 20000;   // Ngửa / Chui quá lâu → tự quyết hộ
 const OFFLINE_ACT_MS = 4000;       // Người mất kết nối → đánh hộ sau 4s để bàn không bị treo
+const SUMMARY_VIEW_MS = 10000;     // Xem bảng tổng kết ván cũ 10s
+const AUTO_DEAL_MS = 60000;        // Sau đó đếm lùi 60s → tự chia bài, tránh treo bàn
+
+const CHUI_LINES = ['Chui!', 'Trẩm!', 'Đi!', 'Cho ăn!', 'Bỏ!'];
+const BEAT_LINES = ['{x} đây!', '{x} ăn rồi!', 'Đè {x}!', '{x} nhé!'];
+const pickLine = (arr: string[], label = '') => arr[Math.floor(Math.random() * arr.length)].replace('{x}', label);
 
 type Phase =
   | 'lobby' | 'lead' | 'follow' | 'opening' | 'reveal_choice' | 'trick_end'
@@ -63,7 +69,6 @@ interface TrangResult {
   color: CardColor;
   cards: Card[];      // Toàn bộ bài được chia
   recovered: Card[];  // Các quân đã đánh ra trước đó (được truy hồi)
-  perHouse: number;
 }
 
 interface PendingSpecial {
@@ -121,6 +126,10 @@ interface RoomState {
   fxSeq: number;
   chat: Array<{ sender: string; text: string; isSystem?: boolean; ts: number }>;
   seatVote: { requesterName: string; votes: Record<string, 'yes' | 'no' | 'pending'> } | null;
+  locked: boolean;
+  banned: string[];
+  roundEndAt: number;
+  autoDealAt: number;
   updatedAt: number;
 }
 
@@ -140,7 +149,11 @@ export class TamCucRoom extends DurableObject {
   /** Bù trường mới cho phòng tạo từ phiên bản cũ */
   private migrate(r: RoomState): RoomState {
     r.rules = { ...DEFAULT_RULES, ...(r.rules || {}) };
-    r.adminCfg = { ...DEFAULT_ADMIN_CFG, ...(r.adminCfg || {}) };
+    r.adminCfg = normalizeAdminCfg(r.adminCfg);
+    r.locked = Boolean(r.locked);
+    r.banned = r.banned || [];
+    r.roundEndAt = r.roundEndAt || 0;
+    r.autoDealAt = r.autoDealAt || 0;
     r.players = (r.players || []).map(p => ({ ...p, wonCardsList: p.wonCardsList || [] }));
     r.actors = r.actors || [];
     r.fx = r.fx || [];
@@ -187,7 +200,7 @@ export class TamCucRoom extends DurableObject {
         maxRounds: Math.max(0, Number(body.maxRounds ?? 5) || 0),
         scoreMode: body.scoreMode === 'modern' ? 'modern' : 'traditional',
         rules: { ...DEFAULT_RULES, ...(body.rules || {}) },
-        adminCfg: { ...DEFAULT_ADMIN_CFG, ...(body.adminCfg || {}) },
+        adminCfg: normalizeAdminCfg(body.adminCfg),
         roundNumber: 0,
         matchOver: false,
         phase: 'lobby',
@@ -223,6 +236,10 @@ export class TamCucRoom extends DurableObject {
         fxSeq: 0,
         chat: [{ sender: 'Hệ thống', text: 'Phòng Tam Cúc Online đã sẵn sàng!', isSystem: true, ts: Date.now() }],
         seatVote: null,
+        locked: false,
+        banned: [],
+        roundEndAt: 0,
+        autoDealAt: 0,
         updatedAt: Date.now()
       };
       await this.ctx.storage.deleteAlarm();
@@ -235,9 +252,15 @@ export class TamCucRoom extends DurableObject {
       const token = (url.searchParams.get('token') || crypto.randomUUID()).slice(0, 64);
       const name = (url.searchParams.get('name') || 'Guest #' + Math.floor(1000 + Math.random() * 9000)).slice(0, 20);
       const pass = url.searchParams.get('pass') || '';
-      const isKnown = this.room.players.some(p => p.sessionToken === token);
-      if (this.room.password && this.room.password !== pass && token !== this.room.hostToken && !isKnown) {
-        return new Response('Invalid room password', { status: 403 });
+      const denied = this.joinDeniedReason(token, pass);
+      if (denied) {
+        // Báo lý do rồi đóng (client hiển thị thông báo, không tự nối lại)
+        const pair = new WebSocketPair();
+        const [client, server] = Object.values(pair);
+        this.ctx.acceptWebSocket(server, ['denied']);
+        server.serializeAttachment({ token: '', name, denied: true });
+        try { server.send(JSON.stringify({ type: 'join_denied', reason: denied })); server.close(4003, denied); } catch {}
+        return new Response(null, { status: 101, webSocket: client });
       }
 
       // Đóng các socket cũ của cùng phiên (tab cũ / mạng chập chờn)
@@ -262,6 +285,18 @@ export class TamCucRoom extends DurableObject {
     });
   }
 
+  /** Lý do từ chối vào bàn (sai mật khẩu / bàn khóa / đủ người) — null nếu được vào */
+  joinDeniedReason(token: string, pass: string): string | null {
+    const r = this.room;
+    if (!r) return 'missing';
+    const isKnown = r.players.some(p => p.sessionToken === token) || r.waitingQueue.some(q => q.sessionToken === token) || r.pendingApprovals.some(q => q.sessionToken === token);
+    if (isKnown || token === r.hostToken) return null;
+    if (r.password && r.password !== pass) return 'password';
+    if (r.locked) return 'locked';
+    if (r.players.length + r.waitingQueue.length >= 4) return 'full';
+    return null;
+  }
+
   private async handleJoin(token: string, name: string) {
     const r = this.room;
     if (!r) return;
@@ -278,7 +313,8 @@ export class TamCucRoom extends DurableObject {
 
     if (r.players.length === 0) r.hostToken = token;
     const isHost = token === r.hostToken;
-    const canSitNow = (r.phase === 'lobby' || r.phase === 'roundEnd') && r.players.length < r.maxPlayers;
+    const wasBanned = r.banned.includes(token);
+    const canSitNow = (r.phase === 'lobby' || r.phase === 'roundEnd') && r.players.length < r.maxPlayers && !wasBanned;
 
     if (canSitNow || (isHost && r.players.length < 4)) {
       this.addPlayer(token, name);
@@ -310,8 +346,8 @@ export class TamCucRoom extends DurableObject {
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (!this.room || typeof raw !== 'string') return;
     if (raw === 'ping') { try { ws.send('pong'); } catch {} return; }
-    const meta = ws.deserializeAttachment() as { token: string; name: string } | null;
-    if (!meta) return;
+    const meta = ws.deserializeAttachment() as { token: string; name: string; denied?: boolean } | null;
+    if (!meta || meta.denied) return;
 
     let msg: { type: string; payload?: Record<string, unknown> };
     try { msg = JSON.parse(raw); } catch { return; }
@@ -356,8 +392,23 @@ export class TamCucRoom extends DurableObject {
         break;
 
       case 'declare_special':
-        if (pIdx !== -1) this.declareSpecial(pIdx);
+        if (pIdx !== -1) this.declareSpecial(pIdx, ids);
         break;
+
+      case 'update_settings':
+        if (isHost && (r.phase === 'lobby' || r.phase === 'roundEnd')) this.applySettings(msg.payload || {});
+        break;
+
+      case 'kick': {
+        const t = Number(msg.payload?.targetIdx);
+        if (isHost && r.players[t] && r.players[t].sessionToken !== r.hostToken && (r.phase === 'lobby' || r.phase === 'roundEnd')) {
+          const tok = r.players[t].sessionToken;
+          if (!r.banned.includes(tok)) r.banned.push(tok);
+          for (const ws2 of this.ctx.getWebSockets(tok)) { try { ws2.send(JSON.stringify({ type: 'kicked' })); } catch {} }
+          this.removePlayer(t, 4004, 'đã được Chủ bàn mời rời bàn');
+        }
+        break;
+      }
 
       case 'special_discard':
         if (pIdx !== -1) this.handleSpecialDiscard(pIdx, ids);
@@ -391,10 +442,9 @@ export class TamCucRoom extends DurableObject {
         const targetIdx = Number(msg.payload?.targetIdx);
         const item = String(msg.payload?.item || '');
         if (pIdx !== -1 && r.players[targetIdx] && targetIdx !== pIdx && ['rose', 'gift', 'egg', 'tomato'].includes(item)) {
+          // Ném / tặng đồ chỉ là hiệu ứng, không ghi vào Chat
           this.broadcastRaw({ type: 'throw_fx', fromIdx: pIdx, targetIdx, item, ts: Date.now() });
-          const emoji: Record<string, string> = { rose: '🌹', gift: '🎁', egg: '🥚', tomato: '🍅' };
-          const verb = item === 'rose' || item === 'gift' ? 'tặng' : 'ném';
-          this.pushSystemChat(`${r.players[pIdx].name} ${verb} ${emoji[item]} cho ${r.players[targetIdx].name}!`);
+          return;
         }
         break;
       }
@@ -430,8 +480,8 @@ export class TamCucRoom extends DurableObject {
 
   private async onSocketGone(ws: WebSocket) {
     if (!this.room) return;
-    const meta = ws.deserializeAttachment() as { token: string; name: string } | null;
-    if (!meta) return;
+    const meta = ws.deserializeAttachment() as { token: string; name: string; denied?: boolean } | null;
+    if (!meta || meta.denied) return;
     // Nếu còn socket khác của cùng phiên (đã kết nối lại) thì không đánh dấu offline
     const stillOpen = this.ctx.getWebSockets(meta.token).some(s => s !== ws && s.readyState === 1);
     if (stillOpen) return;
@@ -496,6 +546,13 @@ export class TamCucRoom extends DurableObject {
         return;
       case 'trick_end':
         if (hard) this.onTrickEndDone();
+        return;
+      case 'roundEnd':
+        // Hết 10s xem + 60s đếm lùi mà Chủ bàn chưa chia → tự chia bài
+        if (hard && r.players.length >= 2 && !r.matchOver) {
+          this.pushSystemChat('Hết giờ chờ — hệ thống tự chia bài ván mới.');
+          this.startRound();
+        }
         return;
       case 'lead':
       case 'follow':
@@ -569,15 +626,41 @@ export class TamCucRoom extends DurableObject {
   // ============================================================
   // VÁN MỚI, BỐC CÁI
   // ============================================================
-  private removePlayer(pIdx: number) {
+  private removePlayer(pIdx: number, code = 4001, reason = 'đã rời bàn') {
     const r = this.room!;
     const [gone] = r.players.splice(pIdx, 1);
     r.players.forEach((p, i) => { p.seatIndex = i; });
     if (gone.sessionToken === r.hostToken && r.players[0]) r.hostToken = r.players[0].sessionToken;
     if (r.dealerIdx >= r.players.length) r.dealerIdx = 0;
     if (r.lastRoundWinnerIdx >= r.players.length) r.lastRoundWinnerIdx = 0;
-    this.pushSystemChat(`${gone.name} đã rời bàn (${r.players.length} người).`);
-    for (const ws of this.ctx.getWebSockets(gone.sessionToken)) { try { ws.close(4001, 'left'); } catch {} }
+    // Người chờ ván sau được ngồi vào ngay chỗ trống
+    while (r.waitingQueue.length > 0 && r.players.length < 4) {
+      const q = r.waitingQueue.shift()!;
+      this.addPlayer(q.sessionToken, q.name);
+    }
+    if (r.players.length < 2) { r.autoDealAt = 0; r.hardDeadline = 0; }
+    this.pushSystemChat(`${gone.name} ${reason} (${r.players.length} người).`);
+    for (const ws of this.ctx.getWebSockets(gone.sessionToken)) { try { ws.close(code, 'left'); } catch {} }
+  }
+
+  /** Chủ bàn chỉnh cài đặt giữa các ván: chế độ điểm, số ván, luật, điểm Kết, khóa bàn, mật khẩu */
+  private applySettings(p: Record<string, unknown>) {
+    const r = this.room!;
+    if (p.scoreMode === 'modern' || p.scoreMode === 'traditional') r.scoreMode = p.scoreMode;
+    if (p.maxRounds !== undefined) r.maxRounds = Math.max(0, Math.min(99, Number(p.maxRounds) || 0));
+    if (p.rules && typeof p.rules === 'object') {
+      const nr = { ...r.rules };
+      for (const k of Object.keys(DEFAULT_RULES) as Array<keyof RoomRules>) {
+        const v = (p.rules as Record<string, unknown>)[k];
+        if (typeof v === 'boolean') nr[k] = v;
+      }
+      r.rules = nr;
+    }
+    if (p.adminCfg) r.adminCfg = normalizeAdminCfg(p.adminCfg);
+    if (typeof p.locked === 'boolean') r.locked = p.locked;
+    if (typeof p.password === 'string') r.password = p.password.slice(0, 12);
+    if (r.matchOver && r.maxRounds > r.roundNumber) r.matchOver = false;
+    this.pushSystemChat(`Chủ bàn đã cập nhật cài đặt bàn${r.locked ? ' (đã khóa bàn)' : ''}.`);
   }
 
   private startRound() {
@@ -616,6 +699,8 @@ export class TamCucRoom extends DurableObject {
     r.roundEvent = '';
     r.fx = [];
     r.dealtHands = {};
+    r.roundEndAt = 0;
+    r.autoDealAt = 0;
 
     r.players.forEach((p, idx) => {
       p.seatIndex = idx;
@@ -744,11 +829,8 @@ export class TamCucRoom extends DurableObject {
     this.pushFx('open', `Cái mở: ${lead.combo?.label ?? ''}`, r.leadPlayerIdx);
 
     const others = Object.keys(r.trickPlays).map(Number).filter(i => i !== r.leadPlayerIdx);
+    // Ai cũng được chọn Ngửa (kể cả bộ không hợp lệ — ngửa cho vui, không tính ăn) hoặc Chui
     this.setPhase('reveal_choice', others, REVEAL_TIMEOUT_MS);
-    // Bộ khác loại không thể đè → tự Chui luôn cho nhanh
-    for (const i of others) {
-      if (!this.canFlip(r.trickPlays[i])) this.applyChui(i, true);
-    }
     if (r.actors.length === 0) this.resolveTrick();
   }
 
@@ -763,8 +845,8 @@ export class TamCucRoom extends DurableObject {
     const r = this.room!;
     let best = -1;
     for (const play of Object.values(r.trickPlays)) {
-      if (play.status === 'revealed' && play.combo && r.leadCombo && play.combo.type === r.leadCombo.type) {
-        best = Math.max(best, play.combo.strength);
+      if (play.status === 'revealed' && this.canFlip(play)) {
+        best = Math.max(best, play.combo!.strength);
       }
     }
     return best;
@@ -778,17 +860,20 @@ export class TamCucRoom extends DurableObject {
       play.status = 'chui';
     }
     r.actors = r.actors.filter(i => i !== idx);
-    if (!silent) this.pushFx('chui', 'Chui bài', idx);
+    if (!silent) this.pushFx('chui', pickLine(CHUI_LINES), idx);
   }
 
   private handleRevealDecision(pIdx: number, flip: boolean) {
     const r = this.room!;
     if (r.phase !== 'reveal_choice' || !r.actors.includes(pIdx)) return;
     const play = r.trickPlays[pIdx];
-    if (flip && this.canFlip(play)) {
+    if (flip && play) {
+      const beats = this.canFlip(play) && play.combo!.strength > this.bestRevealedStrength();
       play.status = 'revealed';
       r.actors = r.actors.filter(i => i !== pIdx);
-      this.pushFx('counter', `Đè ${play.combo!.label}!`, pIdx);
+      const label = play.combo ? play.combo.label : play.cards.map(c => c.name).join(' + ');
+      if (beats) this.pushFx('counter', pickLine(BEAT_LINES, play.combo!.label), pIdx);
+      else this.pushFx('show', label, pIdx); // Chỉ ngửa cho xem, không hô "Đè"
     } else {
       this.applyChui(pIdx);
     }
@@ -804,7 +889,8 @@ export class TamCucRoom extends DurableObject {
     for (let step = 1; step < n; step++) {
       const idx = (r.leadPlayerIdx + step) % n;
       const play = r.trickPlays[idx];
-      if (play && play.status === 'revealed' && play.combo && play.combo.type === leadType && play.combo.strength > best) {
+      if (play && play.status === 'revealed' && play.combo && play.combo.type === leadType && play.combo.strength > best &&
+          (r.trickKind !== 'normal' || !violatesFirstTurnBan(play.cards, n, r.firstTurnBanActive))) {
         best = play.combo.strength;
         winnerIdx = idx;
       }
@@ -918,8 +1004,8 @@ export class TamCucRoom extends DurableObject {
   private canDeclareSpecial(idx: number): boolean {
     const r = this.room!;
     const p = r.players[idx];
-    if (!p || r.specialDeclared.includes(idx)) return false;
-    if (!findSpecial(p.hand, r.players.length, r.rules.tuTuTrinh)) return false;
+    if (!p) return false;
+    if (!hasAnySpecial(p.hand, r.players.length, r.rules.tuTuTrinh)) return false;
     if (r.trickNumber === 1 && (r.phase === 'lead' || r.phase === 'follow' || r.phase === 'opening')) return true;
     return r.phase === 'lead' && r.dealerIdx === idx;
   }
@@ -931,10 +1017,15 @@ export class TamCucRoom extends DurableObject {
     return !(this.room!.players.length === 3 && ps.kind === 'quad');
   }
 
-  private declareSpecial(idx: number) {
+  private declareSpecial(idx: number, cardIds: string[]) {
     const r = this.room!;
     if (!this.canDeclareSpecial(idx)) return;
     const n = r.players.length;
+    const chosen = cardIds.length ? this.pickFromHand(r.players[idx], cardIds) : null;
+    const v = chosen ? validateSpecialSelection(chosen, n, r.rules.tuTuTrinh) : null;
+    if (cardIds.length && !v) return; // Chọn chưa đúng bộ Tứ tử / Ngũ tử
+    const fallback = findSpecial(r.players[idx].hand, n, r.rules.tuTuTrinh);
+    if (!v && !fallback) return;
     // Trình ngay nước 1 khi các nhà đã lỡ úp bài → trả bài úp về tay
     if (r.phase === 'follow' || r.phase === 'opening') {
       for (const [idxStr, play] of Object.entries(r.trickPlays)) {
@@ -944,10 +1035,12 @@ export class TamCucRoom extends DurableObject {
       r.trickPlays = {};
     }
     const p = r.players[idx];
-    const sp = findSpecial(p.hand, n, r.rules.tuTuTrinh)!;
+    const spCards = v ? chosen! : fallback!.cards;
+    const combo = v ? v.combo : classifyCombo(spCards, n, false)!;
+    const steals = v ? v.steals : fallback!.stealsDealer;
+    const sp = { kind: combo.type as 'quad' | 'quint', color: combo.color as CardColor, cards: spCards, label: combo.label, stealsDealer: steals };
     const ids = new Set(sp.cards.map(c => c.id));
     p.hand = p.hand.filter(c => !ids.has(c.id));
-    const combo = classifyCombo(sp.cards, n, false);
     r.specialDeclared.push(idx);
     r.trickKind = 'special';
     r.leadPlayerIdx = idx;
@@ -1005,7 +1098,7 @@ export class TamCucRoom extends DurableObject {
   // ============================================================
   private canDeclareTrang(idx: number): boolean {
     const r = this.room!;
-    if (!r.rules.anTrang || r.players.length < 3 || r.trangResult) return false;
+    if (!r.rules.anTrang || r.trangResult) return false;
     if (r.phase !== 'lead' || r.dealerIdx !== idx || !r.actors.includes(idx)) return false;
     if (r.trickNumber > 4) return false; // Cầm cái từ đầu, hoặc giành cái ở lượt 1, 2, 3
     return monoColorOf(r.dealtHands[idx]) !== null;
@@ -1019,8 +1112,7 @@ export class TamCucRoom extends DurableObject {
     const color = monoColorOf(dealt)!;
     const handIds = new Set(r.players[idx].hand.map(c => c.id));
     const recovered = dealt.filter(c => !handIds.has(c.id));
-    const perHouse = getTrangPerHouse(color, n, r.adminCfg);
-    r.trangResult = { playerIdx: idx, color, cards: dealt, recovered, perHouse };
+    r.trangResult = { playerIdx: idx, color, cards: dealt, recovered };
     r.trickPlays = {
       [idx]: { cards: dealt, combo: { type: 'trang', count: dealt.length, color, strength: 0, label: `Ăn trắng Toàn ${color === 'black' ? 'Đen' : 'Đỏ'}` }, status: 'revealed' }
     };
@@ -1131,78 +1223,24 @@ export class TamCucRoom extends DurableObject {
   private finishRound() {
     const r = this.room!;
     const n = r.players.length;
-    const binh = BINH[n] ?? 2;
-    const won = (p: SeatPlayer) => p.wonCardsList.length;
     const ket = r.ketResult;
-    let eventSummary = '';
+    const payerIdx = ket ? (ket.isRedTotOverBlackTot ? ket.loserIdx : ket.denPlayerIdx) : null;
+    const res = computeRoundScores({
+      n,
+      won: r.players.map(p => p.wonCardsList.length),
+      names: r.players.map(p => p.name),
+      mode: r.scoreMode,
+      cfg: r.adminCfg,
+      ket: ket ? {
+        winnerIdx: ket.winnerIdx, combo: ket.combo, isOverridden: ket.isOverridden,
+        payerIdx: payerIdx ?? null,
+        payerKind: payerIdx === null || payerIdx === undefined ? null : (ket.isRedTotOverBlackTot ? 'de' : 'den')
+      } : null,
+      trang: r.trangResult ? { playerIdx: r.trangResult.playerIdx, color: r.trangResult.color } : null
+    });
+    r.players.forEach((p, i) => { p.roundScore = res.scores[i]; p.note = res.notes[i]; p.totalScore += p.roundScore; });
+    const eventSummary = res.summary + (ket && ket.denReason ? ` — ${ket.denReason}` : '');
 
-    r.players.forEach(p => { p.roundScore = 0; p.note = ''; });
-
-    if (r.trangResult) {
-      const t = r.trangResult;
-      const colorName = t.color === 'black' ? 'Toàn Đen' : 'Toàn Đỏ';
-      r.players.forEach((p, i) => {
-        if (i === t.playerIdx) { p.roundScore = t.perHouse * (n - 1); p.note = `Ăn trắng ${colorName} (+${p.roundScore})`; }
-        else { p.roundScore = -t.perHouse; p.note = `Trả ăn trắng (-${t.perHouse})`; }
-      });
-      eventSummary = `${r.players[t.playerIdx].name} ĂN TRẮNG ${colorName.toUpperCase()} (${t.perHouse} lá/nhà)`;
-    } else if (r.scoreMode === 'traditional') {
-      if (!ket) {
-        r.players.forEach(p => { p.roundScore = won(p) - binh; p.note = `Ăn ${won(p)} • Bình ${binh}`; });
-      } else {
-        const kp = getTraditionalKetPoints(ket.combo, n, r.adminCfg);
-        const w = ket.winnerIdx;
-        let winnerGain = 0;
-        let denDebt = 0;
-        r.players.forEach((p, i) => {
-          if (i === w) return;
-          const diff = won(p) - kp;
-          if (diff >= 0) { p.roundScore = diff; p.note = `Ăn dư (+${diff})`; return; }
-          const owe = -diff;
-          if (ket.isRedTotOverBlackTot && i !== ket.loserIdx) { p.roundScore = 0; p.note = 'Được đền hộ'; denDebt += owe; }
-          else if (ket.denPlayerIdx !== null && i !== ket.denPlayerIdx) {
-            const short = Math.max(0, binh - won(p));
-            p.roundScore = -short; p.note = short > 0 ? `Thiếu quân (-${short})` : 'Được đền Kết';
-            winnerGain += short; denDebt += Math.max(0, owe - short);
-          } else { p.roundScore = -owe; p.note = `Thua Kết (-${owe})`; winnerGain += owe; }
-        });
-        if (ket.isRedTotOverBlackTot && ket.loserIdx !== null) {
-          const l = r.players[ket.loserIdx]; l.roundScore -= denDebt; l.note = `Đền cả bàn (${l.roundScore})`; winnerGain += denDebt;
-        } else if (ket.denPlayerIdx !== null) {
-          const d = r.players[ket.denPlayerIdx]; d.roundScore -= denDebt; d.note = `Bị ĐỀN (${d.roundScore})`; winnerGain += denDebt;
-        }
-        r.players[w].roundScore = winnerGain;
-        r.players[w].note = `Thắng ${ket.combo.label} (${kp}đ)`;
-        eventSummary = `${r.players[w].name} ${ket.isOverridden ? 'Đè' : 'Kết'} ${ket.combo.label} (${kp}đ)`;
-      }
-    } else {
-      r.players.forEach(p => { p.roundScore = won(p) - binh; p.note = `Ăn ${won(p)} • Bình ${binh}`; });
-      if (ket) {
-        const w = ket.winnerIdx;
-        if (ket.isRedTotOverBlackTot && ket.loserIdx !== null) {
-          const pen = (n - 1) * r.adminCfg.modDeMult;
-          r.players[w].roundScore += pen; r.players[w].note += ` • Đè +${pen}`;
-          r.players[ket.loserIdx].roundScore -= pen; r.players[ket.loserIdx].note += ` • Đền -${pen}`;
-          eventSummary = `${r.players[w].name} Đè Tốt Đỏ (+${pen}đ)`;
-        } else {
-          const bonus = getModernKetBonus(ket.combo, n, r.adminCfg);
-          if (ket.denPlayerIdx !== null) {
-            const tb = bonus * (n - 1);
-            r.players[w].roundScore += tb; r.players[w].note += ` • Kết +${tb}`;
-            r.players[ket.denPlayerIdx].roundScore -= tb; r.players[ket.denPlayerIdx].note += ` • Đền -${tb}`;
-            eventSummary = `${r.players[w].name} Kết (+${tb}đ), ${r.players[ket.denPlayerIdx].name} bị ĐỀN!`;
-          } else {
-            r.players.forEach((p, i) => {
-              if (i === w) { p.roundScore += bonus * (n - 1); p.note += ` • Kết +${bonus * (n - 1)}`; }
-              else { p.roundScore -= bonus; p.note += ` • Kết -${bonus}`; }
-            });
-            eventSummary = `${r.players[w].name} ăn ${ket.combo.label} (+${bonus}đ/nhà)`;
-          }
-        }
-      }
-    }
-
-    r.players.forEach(p => { p.totalScore += p.roundScore; });
     const top = r.players.reduce((bi, p, i) => (p.roundScore > r.players[bi].roundScore ? i : bi), 0);
     r.lastRoundWinnerIdx = ket ? ket.winnerIdx : r.trangResult ? r.trangResult.playerIdx : top;
     r.roundEvent = eventSummary;
@@ -1218,7 +1256,9 @@ export class TamCucRoom extends DurableObject {
       const champ = r.players.slice().sort((a, b) => b.totalScore - a.totalScore)[0];
       this.pushSystemChat(`🏆 Chung cuộc ${r.maxRounds} ván: ${champ.name} vô địch (${champ.totalScore}đ)!`);
     }
-    this.setPhase('roundEnd', [], 0);
+    r.roundEndAt = Date.now();
+    r.autoDealAt = r.matchOver ? 0 : r.roundEndAt + SUMMARY_VIEW_MS + AUTO_DEAL_MS;
+    this.setPhase('roundEnd', [], r.matchOver ? 0 : SUMMARY_VIEW_MS + AUTO_DEAL_MS);
   }
 
   // ============================================================
@@ -1264,6 +1304,14 @@ export class TamCucRoom extends DurableObject {
         isHost: myToken === r.hostToken,
         roomCode: r.roomCode,
         locked: Boolean(r.password),
+        tableLocked: r.locked,
+        password: myToken === r.hostToken ? r.password : undefined,
+        viewer: myIdx !== -1 ? 'player' : r.waitingQueue.some(q => q.sessionToken === myToken) ? 'waiting' : r.pendingApprovals.some(q => q.sessionToken === myToken) ? 'pending' : 'spectator',
+        waitingList: r.waitingQueue.map(q => q.name),
+        pendingCount: r.pendingApprovals.length,
+        roundEndAt: r.roundEndAt,
+        summaryUntil: r.roundEndAt ? r.roundEndAt + SUMMARY_VIEW_MS : 0,
+        autoDealAt: r.autoDealAt,
         roundNumber: r.roundNumber,
         maxRounds: r.maxRounds,
         matchOver: r.matchOver,

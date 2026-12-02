@@ -328,7 +328,7 @@
     }
     .fan-cards-layer .tc-card {
       position: absolute;
-      bottom: 34px;
+      bottom: var(--fan-bottom, 34px) !important;
       left: 50%;
       pointer-events: auto;
       transform-origin: center 330px;
@@ -432,6 +432,15 @@
       animation: callSplashAnim 1.35s cubic-bezier(.16,.84,.44,1) forwards;
     }
 
+    /* Quạt bài thích ứng: cỡ bài theo biến --fw (JS tính để mép trên mỗi quân lộ đủ chữ, vừa khít màn hình) */
+    .fan-cards-layer { --fw: 68px; }
+    .fan-cards-layer .tc-card { width: var(--fw); height: calc(var(--fw) * 2.735); padding: calc(var(--fw) * 0.042); border-radius: calc(var(--fw) * 0.1); }
+    .fan-cards-layer .tc-top-zone { height: calc(var(--fw) * 0.77); }
+    .fan-cards-layer .tc-vn-name { font-size: max(7px, calc(var(--fw) * 0.135)); top: calc(var(--fw) * 0.03); left: calc(var(--fw) * 0.045); }
+    .fan-cards-layer .tc-han-big { font-size: calc(var(--fw) * 0.5); margin-top: calc(var(--fw) * 0.06); }
+    .fan-cards-layer .tc-rosette svg { width: calc(var(--fw) * 0.7); height: calc(var(--fw) * 0.7); }
+    .fan-cards-layer.no-trans .tc-card { transition: none !important; }
+
     /* Bài trên tay: chọn bài chỉ trượt nhẹ lên, không dựng lại DOM (không xòe lại) */
     .fan-cards-layer .tc-card { transition: transform 0.16s cubic-bezier(.2,.8,.2,1), box-shadow .16s ease, border-color .16s ease; }
     @keyframes fanDealIn {
@@ -439,6 +448,13 @@
       100% { opacity: 1; translate: 0 0; scale: 1; }
     }
     .fan-cards-layer .tc-card.deal-anim, .hand-row-flat .tc-card.deal-anim { animation: fanDealIn .34s cubic-bezier(.2,.8,.2,1) backwards; }
+
+    /* Chat nổi (điện thoại, iPad, màn hẹp/thấp): mở từ nút 💬 trên thanh top, không che ghế người chơi hay bài trên tay */
+    body.chat-float #tableChatBox { position: fixed; top: 46px; right: 6px; bottom: auto; left: auto; width: min(320px, 94vw); z-index: 65; box-shadow: 0 12px 30px rgba(0,0,0,.55); }
+    body.chat-float #tableChatBox.chat-collapsed { display: none; }
+    body.chat-float #tableChatBox #chatMessages { height: 150px !important; }
+    body.chat-float #bottomPlayedArea { padding-right: 0 !important; align-items: center !important; }
+    body:not(.chat-float) #btnChatHdr { display: none !important; }
 
     /* Chat thu gọn: chỉ còn nút 💬 nhỏ, không che ghế người chơi */
     #tableChatBox.chat-collapsed { width: auto !important; cursor: pointer; }
@@ -503,6 +519,12 @@
       #centerDiscardPile { display: none !important; } /* màn quá thấp: số lá Mô Rác hiện gọn trong nhãn Lượt */
       #selfInfoCorner { transform-origin: top right; }
     }
+    /* Điện thoại: thu nhỏ thanh top & góc thông tin cho đỡ chồng lấp (quạt bài tự co riêng) */
+    @media (max-width: 480px) {
+      header > div:first-child { zoom: .92; }
+      #tableInfoCorner, #selfInfoCorner { zoom: .85; }
+      #seatTopWrap, #seatLeftWrap, #seatRightWrap { zoom: .92; }
+    }
     /* Điện thoại dọc hẹp: nút trong cụm điều khiển xuống dòng gọn, không tràn mép */
     @media (max-width: 380px) {
       .sandinh-hub button { padding-left: 7px !important; padding-right: 7px !important; }
@@ -540,13 +562,15 @@
         <div class="hidden lg:flex items-center gap-1 pr-1.5 border-r border-emerald-700/70">
           <button id="btnShareRoom" type="button" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-emerald-700 text-emerald-100 font-semibold whitespace-nowrap">Mã bàn</button>
           <button id="btnVoteSeat" type="button" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-emerald-700 text-emerald-100 font-semibold whitespace-nowrap">Đổi chỗ</button>
-          <button id="btnDisconnectSim" type="button" title="Mô phỏng rớt mạng / Kết nối lại" class="hidden text-[11px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200">📶</button>
+          <button id="btnRoomConfig" type="button" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-amber-400/40 text-amber-200 font-semibold whitespace-nowrap">⚙ Cài đặt bàn</button>
+          <button id="btnDisconnectSim" type="button" title="Mô phỏng rớt mạng / Kết nối lại" class="sim-only hidden text-[11px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200">📶</button>
         </div>
 
         <!-- Nhóm Bàn đấu luôn hiện -->
         <button id="btnHostApprove" type="button" class="hidden max-sm:!hidden text-[11px] px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-bold whitespace-nowrap">
           Duyệt <span id="approveCountBadge" class="px-1 rounded-full bg-rose-500 text-white text-[10px]">0</span>
         </button>
+        <button id="btnChatHdr" type="button" title="Chat trong bàn" class="hidden relative text-[13px] leading-none px-2 py-1 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-emerald-700">💬<span id="chatHdrDot" class="hidden absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 border border-emerald-950"></span></button>
         <button id="btnScoreboard" type="button" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-amber-400/35 text-amber-200 font-bold whitespace-nowrap">Điểm</button>
 
         <!-- Nhóm Tài khoản & Hỗ trợ (hiện trên màn hình >= md) -->
@@ -562,7 +586,7 @@
 
         <!-- Nút Menu gộp gọn cho điện thoại / cửa sổ hẹp (< lg) -->
         <button id="btnCompactMenu" type="button" class="lg:hidden text-xs px-2.5 py-1 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-amber-400/45 text-amber-200 font-bold">
-          ☰ Menu
+          ☰<span class="hidden min-[400px]:inline"> Menu</span><span id="menuBadge" class="hidden ml-1 px-1 rounded-full bg-rose-500 text-white text-[10px]">0</span>
         </button>
       </div>
     </div>
@@ -574,8 +598,9 @@
         <button id="mBtnShareRoom" type="button" class="py-1.5 px-2 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-emerald-700 text-emerald-100 font-semibold">Mã bàn</button>
         <button id="mBtnHostApprove" type="button" class="sm:hidden py-1.5 px-2 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold">Duyệt khách</button>
         <button id="mBtnVoteSeat" type="button" class="py-1.5 px-2 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-emerald-700 text-emerald-100 font-semibold">Đổi chỗ</button>
+        <button id="mBtnRoomConfig" type="button" class="col-span-2 py-1.5 px-2 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-amber-400/40 text-amber-200 font-bold">⚙ Cài đặt bàn (điểm, luật, khóa bàn)</button>
       </div>
-      <button id="mBtnDisconnectSim" type="button" class="w-full text-left py-1.5 px-2.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 text-slate-200 font-medium">📶 Giả lập rớt mạng</button>
+      <button id="mBtnDisconnectSim" type="button" class="sim-only w-full text-left py-1.5 px-2.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 text-slate-200 font-medium">📶 Giả lập rớt mạng</button>
       <div class="px-2 pt-1 text-[10px] font-bold uppercase tracking-wider text-amber-300/85 border-t border-emerald-800">Tài khoản &amp; Cài đặt</div>
       <button id="mBtnProfile" type="button" class="w-full text-left py-1.5 px-2.5 rounded-lg bg-emerald-900/80 hover:bg-emerald-800 text-emerald-100 font-semibold">👤 Tài khoản: <span id="mGuestName">Guest</span></button>
       <div class="grid grid-cols-2 gap-1">
@@ -585,6 +610,18 @@
       <button id="mBtnLobby" type="button" class="w-full py-1.5 px-2.5 rounded-lg bg-rose-900/85 hover:bg-rose-800 border border-rose-500/40 text-rose-100 font-bold">Về Sảnh Chính</button>
     </div>
   </header>
+
+  <!-- Hộp xác nhận dùng chung -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="bg-emerald-950 border-2 border-amber-400/60 rounded-2xl max-w-sm w-full p-4 space-y-3 shadow-2xl text-center">
+      <div id="confirmTitle" class="font-extrabold text-amber-200 text-sm"></div>
+      <div id="confirmSub" class="text-xs text-emerald-100 leading-relaxed"></div>
+      <div class="flex gap-2">
+        <button id="confirmCancel" type="button" class="flex-1 py-2 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-emerald-700 text-xs font-bold text-emerald-100">Thôi</button>
+        <button id="confirmOk" type="button" class="flex-1 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-emerald-950 text-xs font-extrabold">Đồng ý</button>
+      </div>
+    </div>
+  </div>
 
   <div id="toastContainer" class="fixed top-12 left-1/2 -translate-x-1/2 z-50 pointer-events-none w-[92%] max-w-md flex flex-col items-center gap-1.5"></div>
 
@@ -742,7 +779,11 @@
           <div class="font-extrabold text-amber-300" id="cornerRoomCode">Bàn: TC-0000</div>
           <div class="text-emerald-200" id="cornerRoundInfo">Ván: 1/5 • 4 người</div>
           <div class="text-amber-100/90" id="cornerStakeInfo">Truyền thống • Tốt đen 8đ</div>
+          <div id="waitingChips" class="hidden mt-1 flex flex-col gap-0.5 opacity-70"></div>
         </div>
+
+        <!-- Khán giả / chờ duyệt -->
+        <div id="spectatorBanner" class="hidden absolute top-2 left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 rounded-full bg-sky-950/90 border border-sky-400/50 text-sky-100 text-[11px] font-bold shadow-lg whitespace-nowrap pointer-events-none"></div>
 
         <!-- GÓC TRÊN-PHẢI: THÔNG TIN BẢN THÂN -->
         <div id="selfInfoCorner" class="absolute top-2 right-2.5 z-20 px-2.5 py-1.5 rounded-xl bg-emerald-950/80 border border-emerald-500/40 backdrop-blur-sm text-[10px] sm:text-[11px] leading-snug text-right pointer-events-none shadow">
@@ -802,18 +843,15 @@
 
             <!-- Ready Countdown Banner (between rounds) -->
             <div id="readyCountdownBox" class="hidden flex flex-col items-center gap-1.5 p-2 rounded-xl bg-emerald-950/95 border border-amber-400/60 shadow-lg">
-              <div id="readyCountdownText" class="text-xs font-bold text-amber-200">Sẵn sàng chia ván mới sau 5s...</div>
+              <div id="readyCountdownText" class="text-xs font-bold text-amber-200 text-center">Bấm CHIA BÀI để bắt đầu</div>
               <div class="flex gap-1.5 flex-wrap justify-center">
-                <button id="btnSimLeaveDuringReady" type="button" class="text-[11px] px-2.5 py-1 rounded-lg bg-rose-900/85 hover:bg-rose-800 text-rose-100 border border-rose-400/40 font-semibold">Giả lập rời bàn</button>
-                <button id="btnDealNow" type="button" class="hidden text-[11px] px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-emerald-950 font-extrabold">Chủ bàn bấm Chia bài lại</button>
+                <button id="btnSimLeaveDuringReady" type="button" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-rose-900/85 hover:bg-rose-800 text-rose-100 border border-rose-400/40 font-semibold">Giả lập rời bàn</button>
+                <button id="btnDealNow" type="button" class="hidden pulse-gold text-xs sm:text-sm px-5 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 text-emerald-950 font-extrabold shadow-xl border border-yellow-100">CHIA BÀI</button>
               </div>
             </div>
 
             <!-- Center Action Buttons (Host Deal / Next Trick) -->
             <div id="centerActions" class="flex flex-wrap items-center justify-center gap-1.5 mt-0.5 z-30">
-              <button id="btnHostStartDeal" type="button" class="hidden pulse-gold text-xs sm:text-sm font-extrabold px-5 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 text-emerald-950 shadow-xl border border-yellow-100">
-                CHIA BÀI
-              </button>
               <button id="btnNextTrick" type="button" class="hidden text-xs font-extrabold px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-emerald-950 shadow-lg">
                 Lượt tiếp (3s) →
               </button>
@@ -836,7 +874,7 @@
         </div>
 
         <!-- IN-TABLE CHAT BOX (Bottom-Right Corner) -->
-        <div id="tableChatBox" class="absolute bottom-2 right-2 max-sm:top-[64px] max-sm:bottom-auto z-40 pointer-events-auto w-44 sm:w-52 rounded-xl bg-emerald-950/85 border border-amber-400/35 backdrop-blur-md shadow-xl overflow-hidden flex flex-col">
+        <div id="tableChatBox" class="absolute bottom-2 right-2 z-40 pointer-events-auto w-44 sm:w-52 rounded-xl bg-emerald-950/85 border border-amber-400/35 backdrop-blur-md shadow-xl overflow-hidden flex flex-col">
           <div class="px-2.5 py-1 bg-emerald-900/90 border-b border-amber-400/20 flex items-center justify-between text-[10px] font-bold text-amber-200">
             <span>💬<span class="chat-title-text"> Chat &amp; Thông báo</span><span id="chatUnreadDot" class="hidden ml-1 inline-block w-2 h-2 rounded-full bg-rose-500 align-middle"></span></span>
             <button id="btnToggleChat" type="button" class="text-emerald-300 hover:text-white px-1">_</button>
@@ -880,6 +918,7 @@
                 <span class="text-2xl">🍅</span><span class="text-xs font-bold text-rose-200">Ném Cà Chua</span>
               </button>
             </div>
+            <button id="btnKickPlayer" type="button" class="hidden w-full py-2 rounded-xl bg-rose-900/85 hover:bg-rose-800 border border-rose-400/50 text-rose-100 text-xs font-bold">🚪 Mời rời bàn (người treo / lỗi)</button>
           </div>
         </div>
 
@@ -1030,48 +1069,43 @@
     </div>
   </div>
 
-  <!-- MODAL: ADMIN CONFIG -->
-  <div id="adminConfigModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
-    <div class="bg-emerald-950 border border-amber-400/45 rounded-2xl max-w-md w-full max-h-[88dvh] flex flex-col shadow-2xl">
-      <div class="px-4 py-3 border-b border-amber-400/20 flex items-center justify-between">
-        <h3 class="font-bold text-amber-200">Cấu hình Điểm Admin</h3>
+  <!-- MODAL: CÀI ĐẶT BÀN CHƠI (Chủ bàn) -->
+  <div id="adminConfigModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-2">
+    <div class="bg-emerald-950 border border-amber-400/45 rounded-2xl max-w-xl w-full max-h-[94dvh] flex flex-col shadow-2xl">
+      <div class="px-4 py-2.5 border-b border-amber-400/20 flex items-center justify-between">
+        <h3 id="roomCfgTitle" class="font-bold text-amber-200 text-sm">⚙ Cài đặt bàn chơi</h3>
         <button id="closeAdminConfig" type="button" class="text-emerald-300 hover:text-white px-2">✕</button>
       </div>
-      <div class="p-4 overflow-y-auto space-y-3 text-xs">
-        <div class="font-bold text-amber-300">1. Truyền thống</div>
-        <div class="grid grid-cols-2 gap-2">
-          <label class="space-y-1"><span>Kết Đôi Tốt Đen</span><input id="cfgTradTotDen" type="number" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
-          <label class="space-y-1"><span>Kết Đôi Khác</span><input id="cfgTradDoiKhac" type="number" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
-          <label class="space-y-1"><span>Kết Bộ Ba</span><input id="cfgTradBoBa" type="number" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
-          <label class="space-y-1"><span>Kết Tứ Tử Đen</span><input id="cfgTradTuDen" type="number" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
-          <label class="space-y-1"><span>Kết Tứ Tử Đỏ</span><input id="cfgTradTuDo" type="number" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
-          <label class="space-y-1"><span>Ngũ Tử (Đen | Đỏ)</span><div class="flex gap-1"><input id="cfgTradNguDen" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /><input id="cfgTradNguDo" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></div></label>
-          <label class="space-y-1"><span>Kết Lợn (2/4đ | 3đ)</span>
-            <div class="flex gap-1">
-              <input id="cfgTradLon24" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" />
-              <input id="cfgTradLon3" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" />
-            </div>
-          </label>
+      <div class="p-3 overflow-y-auto space-y-3 text-xs">
+        <div id="roomCfgReadonly" class="hidden rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-100 px-2 py-1.5">Chỉ Chủ bàn chỉnh được, và chỉ giữa các ván (trước khi chia bài).</div>
+        <div id="roomCfgGeneral" class="space-y-2">
+          <div class="font-bold text-amber-300">1. Chế độ & số ván</div>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="space-y-1"><span>Chế độ tính điểm</span>
+              <select id="rcScoreMode" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white">
+                <option value="traditional">Truyền thống</option><option value="modern">Hiện đại</option>
+              </select></label>
+            <label class="space-y-1"><span>Số ván (0 = vô tận)</span><input id="rcMaxRounds" type="number" min="0" max="99" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
+          </div>
+          <div class="font-bold text-amber-300 pt-1">2. Luật bàn</div>
+          <div id="rcRules" class="grid grid-cols-2 gap-x-3 gap-y-1"></div>
+          <div id="rcLockWrap" class="pt-1 space-y-1.5">
+            <div class="font-bold text-amber-300">3. Khóa bàn & mật khẩu</div>
+            <label class="flex items-center gap-2"><input id="rcLocked" type="checkbox" class="accent-amber-400 w-4 h-4" /><span>Khóa bàn (không nhận thêm người vào)</span></label>
+            <label class="flex items-center gap-2"><span class="shrink-0">Mật khẩu bàn</span><input id="rcPassword" type="text" maxlength="12" placeholder="Để trống = không mật khẩu" class="flex-1 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
+          </div>
         </div>
-        <div class="font-bold text-amber-300 pt-2 border-t border-emerald-800">2. Hiện đại</div>
-        <div class="grid grid-cols-2 gap-2">
-          <label class="space-y-1"><span>Đôi Tốt Đen</span><input id="cfgModTotDen" type="number" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
-          <label class="space-y-1"><span>Đôi Khác</span><input id="cfgModDoiKhac" type="number" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
-          <label class="space-y-1"><span>Bộ Ba</span><input id="cfgModBoBa" type="number" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
-          <label class="space-y-1"><span>Tứ Tử Đen/Đỏ</span><input id="cfgModTuTu" type="number" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
-          <label class="space-y-1"><span>Ngũ Tử (Đen | Đỏ)</span><div class="flex gap-1"><input id="cfgModNguDen" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /><input id="cfgModNguDo" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></div></label>
-          <label class="space-y-1 col-span-2"><span>Kết Lợn Hiện đại (2/4đ | 3đ)</span><div class="flex gap-1"><input id="cfgModLon24" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /><input id="cfgModLon3" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></div></label>
-          <label class="space-y-1 col-span-2"><span>Hệ số Đè Tốt Đỏ đè Tốt Đen: (Số người - 1) ×</span><input id="cfgModDeMult" type="number" class="w-full px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></label>
-        </div>
-        <div class="font-bold text-amber-300 pt-2 border-t border-emerald-800">3. Ăn trắng (lá mỗi nhà trả)</div>
-        <div class="grid grid-cols-2 gap-2">
-          <label class="space-y-1"><span>Toàn Đen (3đ | 4đ)</span><div class="flex gap-1"><input id="cfgTrangDen3" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /><input id="cfgTrangDen4" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></div></label>
-          <label class="space-y-1"><span>Toàn Đỏ (3đ | 4đ)</span><div class="flex gap-1"><input id="cfgTrangDo3" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /><input id="cfgTrangDo4" type="number" class="w-1/2 px-2 py-1.5 rounded bg-emerald-900 border border-emerald-700 text-white" /></div></label>
-        </div>
+        <div class="font-bold text-amber-300 pt-1 border-t border-emerald-800">Điểm Kết — Truyền thống (k theo số người)</div>
+        <div class="text-[10px] text-emerald-300/80 -mt-1">Mỗi nhà thua trả (k − số quân ăn) cho nhà thắng • S<sub>thắng</sub> = (n−1)·k + a − T</div>
+        <table class="w-full text-center">
+          <thead><tr class="text-emerald-300"><th class="text-left py-1">Loại kết</th><th>Tay 2</th><th>Tay 3</th><th>Tay 4</th><th class="text-amber-200">Hiện đại<br><span class="text-[9px] font-normal">+/mỗi nhà</span></th></tr></thead>
+          <tbody id="rcKetTable"></tbody>
+        </table>
+        <div class="text-[10px] text-emerald-300/80">Đè Tốt Đỏ / Đền Hàng Đỏ: nhà bị phạt trả thay cả bàn phần Kết; các nhà khác chỉ tính được/thiếu so với Bình. Tổng cả bàn luôn = 0.</div>
       </div>
-      <div class="p-3 border-t border-emerald-800 flex gap-2">
-        <button id="btnResetAdminCfg" type="button" class="flex-1 py-2 rounded-lg bg-emerald-900 hover:bg-emerald-800 text-xs font-semibold">Mặc định</button>
-        <button id="btnSaveAdminCfg" type="button" class="flex-1 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-emerald-950 text-xs font-extrabold">Lưu cấu hình</button>
+      <div class="p-2.5 border-t border-emerald-800 flex gap-2">
+        <button id="btnResetAdminCfg" type="button" class="flex-1 py-2 rounded-lg bg-emerald-900 hover:bg-emerald-800 text-xs font-semibold">Khôi phục mặc định</button>
+        <button id="btnSaveAdminCfg" type="button" class="flex-1 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-emerald-950 text-xs font-extrabold">Lưu cài đặt</button>
       </div>
     </div>
   </div>
@@ -1282,8 +1316,9 @@
         call_4: ['Bốn cây!', 'Cái gọi tứ tử!'],
         tutu: ['Tứ tử trình làng!', 'Bốn anh trình làng!'],
         ngutu: ['Ngũ tử cướp cái!', 'Xin cái cái!'],
-        counter: ['Đè {label}!', '{label} đây!', '{label}!'],
-        chui: ['Chui bài!', 'Úp bài giấu quân.'],
+        counter: ['{label} đây!', '{label} ăn rồi!', 'Đè {label}!', '{label} nhé!'],
+        show: ['{label}', 'Ngửa {label}'],
+        chui: ['Chui!', 'Trẩm!', 'Đi!', 'Cho ăn!', 'Bỏ!'],
         vay: ['Vẩy đôi {label}!', 'Hạ đôi {label} cho cả làng xem!'],
         ket: ['Kết thành công! Quá tuyệt vời!', 'Hạ kết hoành tráng!'],
         de: ['Đè kết rồi!', 'Bị đè rồi!'],
@@ -1568,7 +1603,7 @@
       // Trình làng chỉ được ở nước đầu tiên; về sau chỉ khi đang cầm Cái (đến lượt gọi) mà vẫn còn Tứ/Ngũ tử
       function canDeclareSpecialLocal(idx) {
         const p = state.players[idx];
-        if (!p || state.specialDeclaredThisRound.has(idx) || state.phase !== 'lead') return false;
+        if (!p || state.phase !== 'lead') return false;
         if (!findSpecialInHand(p.hand, state)) return false;
         if (state.trickNumber === 1) return true;
         return state.dealerIdx === idx && state.turnIdx === idx;
@@ -1582,17 +1617,17 @@
 
       // Ăn trắng: bài chia ra toàn Đỏ / toàn Đen, đang cầm Cái ở lượt 1–4 (giành được Cái trong 3 lượt đầu)
       function canDeclareTrangLocal(idx) {
-        if (state.rules.anTrang === false || state.playerCount < 3 || state.trangDone) return false;
+        if (state.rules.anTrang === false || state.trangDone) return false;
         if (state.phase !== 'lead' || state.dealerIdx !== idx || state.turnIdx !== idx) return false;
         if (state.trickNumber > 4) return false;
         return monoColorOf(state.dealtHands[idx]) !== null;
       }
 
+      // Số điểm mỗi nhà phải trả khi có người Ăn trắng (theo chế độ điểm hiện tại)
       function getTrangPerHouse(color, playerCount) {
-        const c = state.adminCfg;
-        if (playerCount === 3) return color === 'black' ? c.trangDen3 : c.trangDo3;
-        if (playerCount === 4) return color === 'black' ? c.trangDen4 : c.trangDo4;
-        return 0;
+        const key = color === 'black' ? 'trangDen' : 'trangDo';
+        if (state.scoreMode === 'traditional') return state.adminCfg.trad[key][pIdxOf(playerCount)];
+        return getBinh(playerCount) + state.adminCfg.mod[key];
       }
 
       function findVayPair(hand, playerCount) {
@@ -1647,11 +1682,105 @@
       // ============================================================
       // STATE
       // ============================================================
-      const DEFAULT_ADMIN_CFG = {
-        tradTotDen: 8, tradDoiKhac: 4, tradBoBa: 6, tradTuDen: 8, tradTuDo: 6, tradNguDen: 10, tradNguDo: 8, tradLon24: 8, tradLon3: 9,
-        modTotDen: 4, modDoiKhac: 2, modBoBa: 3, modTuTu: 4, modNguDen: 5, modNguDo: 4, modLon24: 4, modLon3: 5, modDeMult: 3,
-        trangDen3: 6, trangDen4: 4, trangDo3: 4, trangDo4: 3
+      // Điểm Kết: Truyền thống theo [Tay 2, Tay 3, Tay 4]; Hiện đại: thưởng mỗi nhà
+      const KET_KEYS = ['totDen', 'doiKhac', 'boBa', 'tuDen', 'tuDo', 'nguDen', 'nguDo', 'trangDen', 'trangDo', 'lon'];
+      const KET_LABELS = {
+        totDen: 'Kết đôi Tốt đen', doiKhac: 'Kết đôi khác', boBa: 'Kết ba Xe-Pháo-Mã', tuDen: 'Kết Tứ tử đen', tuDo: 'Kết Tứ tử đỏ',
+        nguDen: 'Kết Ngũ tử đen', nguDo: 'Kết Ngũ tử đỏ', trangDen: 'Ăn toàn Đen', trangDo: 'Ăn toàn Đỏ', lon: 'Kết Lợn'
       };
+      const DEFAULT_ADMIN_CFG = {
+        version: 3,
+        trad: {
+          totDen: [12, 8, 8], doiKhac: [10, 5, 4], boBa: [12, 6, 6], tuDen: [16, 10, 10], tuDo: [12, 8, 8],
+          nguDen: [16, 10, 10], nguDo: [12, 8, 8], trangDen: [16, 8, 8], trangDo: [12, 6, 6], lon: [12, 9, 8]
+        },
+        mod: { totDen: 4, doiKhac: 2, boBa: 3, tuDen: 5, tuDo: 4, nguDen: 5, nguDo: 4, trangDen: 4, trangDo: 3, lon: 4 }
+      };
+      function normalizeAdminCfg(src) {
+        const out = JSON.parse(JSON.stringify(DEFAULT_ADMIN_CFG));
+        if (!src || src.version !== 3) return out;
+        const clamp = (v, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(0, Math.min(99, n)) : d; };
+        KET_KEYS.forEach(k => {
+          if (src.trad && Array.isArray(src.trad[k])) out.trad[k] = [0, 1, 2].map(i => clamp(src.trad[k][i], out.trad[k][i]));
+          if (src.mod && k in src.mod) out.mod[k] = clamp(src.mod[k], out.mod[k]);
+        });
+        return out;
+      }
+      function loadAdminCfg() {
+        try { return normalizeAdminCfg(JSON.parse(localStorage.getItem('tamcuc_admin_cfg') || 'null')); } catch (_) { return normalizeAdminCfg(null); }
+      }
+      function ketKeyOf(combo) {
+        if (!combo) return null;
+        if (combo.type === 'ketlon') return 'lon';
+        if (combo.type === 'pair') return (combo.rank === 1 && combo.color === 'black') ? 'totDen' : 'doiKhac';
+        if (combo.type === 'triple') return 'boBa';
+        if (combo.type === 'quad') return combo.color === 'black' ? 'tuDen' : 'tuDo';
+        if (combo.type === 'quint') return combo.color === 'black' ? 'nguDen' : 'nguDo';
+        return null;
+      }
+      const pIdxOf = (n) => Math.max(0, Math.min(2, n - 2));
+
+      /**
+       * Tính điểm 1 ván — luôn zero-sum (giống hệt server).
+       * Truyền thống: mỗi nhà thua trả (k − quân ăn); Đè Tốt Đỏ/Đền: nhà bị phạt trả thay (n−1)(k−Bình), các nhà khác tính theo Bình.
+       * Hiện đại: (quân ăn − Bình) ± thưởng.
+       */
+      function computeRoundScores({ n, won, names, mode, cfg, ket, trang }) {
+        const x = getBinh(n);
+        const scores = won.map(c => c - x);
+        const notes = won.map(c => `Ăn ${c} • Bình ${x}`);
+        const sg = v => (v >= 0 ? '+' : '') + v;
+        let summary = '';
+        if (trang) {
+          const w = trang.playerIdx, key = trang.color === 'black' ? 'trangDen' : 'trangDo';
+          const colorName = trang.color === 'black' ? 'Toàn Đen' : 'Toàn Đỏ';
+          if (mode === 'traditional') {
+            const k = cfg.trad[key][pIdxOf(n)];
+            for (let i = 0; i < n; i++) { scores[i] = i === w ? (n - 1) * k : -k; notes[i] = i === w ? `Ăn trắng ${colorName} (+${(n - 1) * k})` : `Trả ăn trắng (−${k})`; }
+            summary = `${names[w]} ĂN TRẮNG ${colorName.toUpperCase()} (${k}đ/nhà)`;
+          } else {
+            const b = cfg.mod[key];
+            for (let i = 0; i < n; i++) { scores[i] = i === w ? (n - 1) * (x + b) : -(x + b); notes[i] = i === w ? `Ăn trắng: Bình +${(n - 1) * x}, thưởng +${(n - 1) * b}` : `Trả ăn trắng (−${x + b})`; }
+            summary = `${names[w]} ĂN TRẮNG ${colorName.toUpperCase()} (+${b}đ/nhà)`;
+          }
+          return { scores, notes, summary };
+        }
+        if (!ket) return { scores, notes, summary };
+        const w = ket.winnerIdx, label = ket.combo.label, key = ketKeyOf(ket.combo);
+        if (mode === 'traditional') {
+          const k = key ? cfg.trad[key][pIdxOf(n)] : 0;
+          if (ket.payerIdx === null || ket.payerIdx === undefined) {
+            let gain = 0;
+            for (let i = 0; i < n; i++) {
+              if (i === w) continue;
+              const pay = k - won[i];
+              scores[i] = -pay; notes[i] = pay >= 0 ? `Thua Kết: ${k} − ${won[i]} = −${pay}` : `Ăn dư Kết (+${-pay})`;
+              gain += pay;
+            }
+            scores[w] = gain; notes[w] = `Thắng ${label} (k=${k}, +${gain})`;
+            summary = `${names[w]} ${ket.isOverridden ? 'Đè' : 'Kết'} ${label} (${k}đ)`;
+          } else {
+            const P = ket.payerIdx, bonus = Math.max(0, (n - 1) * (k - x));
+            scores[w] += bonus; scores[P] -= bonus;
+            notes[w] = `Thắng ${label}: Bình ${sg(won[w] - x)}, Kết +${bonus}`;
+            notes[P] = `${ket.payerKind === 'de' ? 'Bị đè, đền' : 'Bị ĐỀN, trả'} Kết cả bàn −${bonus} • Bình ${sg(won[P] - x)}`;
+            for (let i = 0; i < n; i++) if (i !== w && i !== P) notes[i] = `Được đền Kết • Bình ${sg(won[i] - x)}`;
+            summary = ket.payerKind === 'de' ? `${names[w]} Đè ${label} — ${names[P]} đền cả bàn (${bonus}đ)` : `${names[w]} Kết ${label} — ${names[P]} bị ĐỀN (${bonus}đ)`;
+          }
+        } else {
+          const b = key ? cfg.mod[key] : 0, total = b * (n - 1);
+          scores[w] += total; notes[w] += ` • Kết +${total}`;
+          if (ket.payerIdx === null || ket.payerIdx === undefined) {
+            for (let i = 0; i < n; i++) if (i !== w) { scores[i] -= b; notes[i] += ` • Kết −${b}`; }
+            summary = `${names[w]} ${ket.isOverridden ? 'Đè' : 'Kết'} ${label} (+${b}đ/nhà)`;
+          } else {
+            const P = ket.payerIdx;
+            scores[P] -= total; notes[P] += ` • ${ket.payerKind === 'de' ? 'Bị đè' : 'Bị ĐỀN'} −${total}`;
+            summary = `${names[w]} ${ket.payerKind === 'de' ? 'Đè' : 'Kết'} ${label} — ${names[P]} ${ket.payerKind === 'de' ? 'đền' : 'bị ĐỀN'} ${total}đ`;
+          }
+        }
+        return { scores, notes, summary };
+      }
 
       function loadSettings() {
         const def = { sfx: true, voice: true, handLayout: 'fan', resetOnJoin: false };
@@ -1661,9 +1790,25 @@
         try { localStorage.setItem('tamcuc_settings', JSON.stringify(state.settings)); } catch (_) {}
       }
 
+      // Mã người chơi cố định theo trình duyệt (#xxxx) để phân biệt ai với ai trên toàn server
+      const PLAYER_CODE = (() => {
+        try {
+          let c = localStorage.getItem('tamcuc_player_code');
+          if (!c) {
+            const g = localStorage.getItem('tamcuc_guest_name') || '';
+            const m = g.match(/#(\d{3,6})$/);
+            c = m ? m[1] : String(Math.floor(1000 + Math.random() * 9000));
+            localStorage.setItem('tamcuc_player_code', c);
+          }
+          return c;
+        } catch (_) { return String(Math.floor(1000 + Math.random() * 9000)); }
+      })();
+      function baseNameOf(name) { return String(name || '').replace(/\s*#\d{3,6}$/, '').trim(); }
+      function composeName(base) { return `${(baseNameOf(base) || 'Guest').slice(0, 14)} #${PLAYER_CODE}`; }
       function loadGuestName() {
-        try { const s = localStorage.getItem('tamcuc_guest_name'); if (s && s.trim()) return s.trim(); } catch (_) {}
-        const n = 'Guest #' + Math.floor(1000 + Math.random() * 9000);
+        let saved = '';
+        try { saved = localStorage.getItem('tamcuc_guest_name') || ''; } catch (_) {}
+        const n = composeName(saved || 'Guest');
         try { localStorage.setItem('tamcuc_guest_name', n); } catch (_) {}
         return n;
       }
@@ -1681,7 +1826,7 @@
         playerCount: 4,
         maxRounds: 5,
         scoreMode: 'traditional',
-        adminCfg: { ...DEFAULT_ADMIN_CFG },
+        adminCfg: loadAdminCfg(),
         rules: { bocCai: true, firstTurnBan: true, trinhLangCounts1: true, tuTuTrinh: true, vay: true, epKet: true, soQuanTu: true, den: true, anTrang: true },
         settings: loadSettings(),
         dealtHands: {},
@@ -1729,6 +1874,27 @@
       let throwTargetPlayerId = null;
       const compassMap = { E: null, S: null, W: null, N: null };
 
+      function confirmBox(title, sub, okLabel, onOk, cancelLabel = 'Thôi', onCancel = null) {
+        const m = document.getElementById('confirmModal');
+        document.getElementById('confirmTitle').textContent = title;
+        document.getElementById('confirmSub').textContent = sub;
+        const ok = document.getElementById('confirmOk'), cancel = document.getElementById('confirmCancel');
+        ok.textContent = okLabel; cancel.textContent = cancelLabel;
+        ok.onclick = () => { m.classList.add('hidden'); onOk && onOk(); };
+        cancel.onclick = () => { m.classList.add('hidden'); onCancel && onCancel(); };
+        m.classList.remove('hidden');
+      }
+
+      // Bộ người chơi tự chọn để Trình làng (giống luật server)
+      function validateSpecialSelectionLocal(cards) {
+        const combo = classifyCombo(cards, state.playerCount, false);
+        if (!combo || (combo.type !== 'quad' && combo.type !== 'quint')) return null;
+        if (combo.type === 'quint') return { combo, steals: true };
+        if (state.playerCount === 3 && combo.color === 'black') return { combo, steals: true };
+        if (!state.rules.tuTuTrinh) return null;
+        return { combo, steals: false };
+      }
+
       function escapeHtml(s) {
         return String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
       }
@@ -1737,7 +1903,10 @@
         const box = document.getElementById('chatMessages');
         if (!box) return;
         const wrap = document.getElementById('chatBodyWrap');
-        if (wrap && wrap.classList.contains('hidden') && chatList.length) document.getElementById('chatUnreadDot').classList.remove('hidden');
+        if (wrap && wrap.classList.contains('hidden') && chatList.length) {
+          document.getElementById('chatUnreadDot').classList.remove('hidden');
+          const hd = document.getElementById('chatHdrDot'); if (hd) hd.classList.remove('hidden');
+        }
         box.innerHTML = chatList.map(m => m.isSystem
           ? `<div class="text-amber-300 font-semibold">★ ${escapeHtml(m.text)}</div>`
           : `<div><strong class="text-emerald-300">${escapeHtml(m.sender)}:</strong> <span class="text-slate-100">${escapeHtml(m.text)}</span></div>`
@@ -1770,7 +1939,7 @@
           `<div class="${recIds.has(c.id) ? 'recovered' : ''}" style="animation-delay:${i * 60}ms">${createCardHTML(c, { mini: true })}</div>`
         ).join('');
         document.getElementById('trangSub').textContent =
-          `Trình đủ ${tr.cards.length} lá${recIds.size ? ` (truy hồi ${recIds.size} quân đã đánh)` : ''} • Mỗi nhà trả ${tr.perHouse} lá → +${tr.perHouse * (state.playerCount - 1)} lá`;
+          `Trình đủ ${tr.cards.length} lá${recIds.size ? ` (truy hồi ${recIds.size} quân đã đánh)` : ''} • Mỗi nhà trả ${getTrangPerHouse(tr.color, state.playerCount)}đ → +${getTrangPerHouse(tr.color, state.playerCount) * (state.playerCount - 1)}đ`;
         ov.classList.remove('hidden');
         if (typeof confetti === 'function') { try { confetti({ particleCount: 110, spread: 85, origin: { y: 0.55 } }); } catch (_) {} }
         const btn = document.getElementById('btnTrangContinue');
@@ -1784,8 +1953,11 @@
       function openThrowMenu(playerId) {
         const p = state.players[playerId];
         if (!p || playerId === 0) return;
+        if (state.onlineMode && state.online.viewer && state.online.viewer !== 'player') { showToast('Bạn đang xem bàn — vào chơi rồi mới tương tác được.', 'gold'); return; }
         throwTargetPlayerId = playerId;
         document.getElementById('throwTargetTitle').textContent = `Gửi tới ${p.name}`;
+        const canKick = state.onlineMode && state.isOnlineHost && ['preparing', 'roundEnd'].includes(state.phase);
+        document.getElementById('btnKickPlayer').classList.toggle('hidden', !canKick);
         document.getElementById('throwMenuModal').classList.remove('hidden');
       }
 
@@ -1815,10 +1987,6 @@
         if (state.onlineMode && state.wsClient) {
           // Gửi lên server; hiệu ứng chạy ngay trên máy mình, tiếng vọng từ server của chính mình sẽ bị bỏ qua
           state.wsClient.send('throw_item', { targetIdx: targetPlayer.remoteIdx ?? throwTargetPlayerId, item: itemKey });
-        } else {
-          const emoji = { rose: '🌹', gift: '🎁', egg: '🥚', tomato: '🍅' }[itemKey] || '🌹';
-          const isGift = itemKey === 'rose' || itemKey === 'gift';
-          pushChatMessage('Hệ thống', `${state.players[0].name} ${isGift ? 'tặng' : 'ném'} ${emoji} cho ${targetPlayer.name}!`, true);
         }
         playThrowFx(0, throwTargetPlayerId, itemKey);
       }
@@ -2030,13 +2198,16 @@
         try { history.replaceState(null, '', `${location.pathname}?room=${state.roomCode}`); } catch (_) {}
 
         const client = new window.TamCucOnlineClient(wUrl, {
-          onOpen: (code, first) => {
-            if (first) showToast(`Đã vào phòng Online ${state.roomCode}!`, 'emerald');
-          },
+          onOpen: () => {},
           onStatus: (kind, latency) => setNetSignal(kind, latency),
           onMessage: (msg) => {
             if (msg.type === 'state_sync') {
               applyOnlineStateSync(msg);
+            } else if (msg.type === 'join_denied') {
+              const why = { password: 'Sai mật khẩu bàn!', locked: 'Bàn đang khóa, không nhận thêm người.', full: 'Bàn đã đủ người.' }[msg.reason] || 'Không vào được bàn.';
+              exitOnlineToLobby(why);
+            } else if (msg.type === 'kicked') {
+              exitOnlineToLobby('Chủ bàn đã mời bạn rời bàn.');
             } else if (msg.type === 'throw_fx') {
               const total = state.players.length;
               const me = state.online.myRemoteIdx;
@@ -2053,11 +2224,24 @@
           },
           onKicked: (code) => {
             state.online.kicked = true;
-            showToast(code === 4000 ? 'Bạn vừa mở bàn này ở thiết bị/tab khác.' : 'Bạn đã rời bàn.', 'gold');
+            if (code === 4000) showToast('Bạn vừa mở bàn này ở thiết bị/tab khác.', 'gold');
+            else if (code === 4004) exitOnlineToLobby('Chủ bàn đã mời bạn rời bàn.');
+            else if (code !== 4003) showToast('Bạn đã rời bàn.', 'gold');
           }
         });
         state.wsClient = client;
         client.connect(state.roomCode, state.guestName, password);
+      }
+
+      function exitOnlineToLobby(reason) {
+        if (state.wsClient) { state.wsClient.disconnect(); state.wsClient = null; }
+        state.onlineMode = false;
+        clearTimers();
+        state.screen = 'lobby';
+        try { history.replaceState(null, '', location.pathname); } catch (_) {}
+        document.getElementById('summaryModal').classList.add('hidden');
+        renderAll();
+        showToast(reason, 'rose');
       }
 
       // Đổi chỉ số ghế phía server → chỉ số theo góc nhìn máy này (0 = mình ở dưới, tăng dần ngược chiều kim đồng hồ)
@@ -2191,14 +2375,17 @@
           }
         }
 
-        const canHostDeal = state.isOnlineHost && (msg.phase === 'lobby' || msg.phase === 'roundEnd') && total >= 2;
-        const dealBtn = document.getElementById('btnHostStartDeal');
-        dealBtn.classList.toggle('hidden', !canHostDeal);
-        if (canHostDeal) dealBtn.textContent = msg.matchOver ? 'TRẬN MỚI • CHIA BÀI' : 'CHIA BÀI';
+        state.online.autoDealAt = msg.autoDealAt || 0;
+        state.online.summaryUntil = msg.summaryUntil || 0;
+        state.online.tableLocked = Boolean(msg.tableLocked);
+        state.online.viewer = msg.viewer || 'player';
+        state.online.waitingList = msg.waitingList || [];
+        if (typeof msg.password === 'string') state.roomPass = msg.password;
 
         // Hiệu ứng một lần (không lặp lại khi nhận state_sync mới)
         const fx = msg.fx || [];
         if (firstSync) {
+          showToast(`Đã vào phòng Online ${state.roomCode}!`, 'emerald');
           state.online.lastFxSeq = fx.length ? fx[fx.length - 1].seq : 0;
           if (msg.phase === 'roundEnd') state.online.lastRoundShown = msg.roundNumber;
         } else {
@@ -2207,6 +2394,7 @@
         }
 
         renderAll(state.online.trickWinnerLocal);
+        renderSpectatorInfo();
 
         // Tổng kết ván
         if (msg.phase === 'roundEnd' && state.online.lastRoundShown !== msg.roundNumber && msg.roundNumber > 0) {
@@ -2223,6 +2411,18 @@
             setTimeout(() => showSummaryModal(state.online.roundEvent), 600);
           }
         }
+      }
+
+      // Người được duyệt chờ ván sau: chip mờ ở góc bàn; khán giả/chờ duyệt: dải thông báo
+      function renderSpectatorInfo() {
+        const chips = document.getElementById('waitingChips');
+        const list = state.onlineMode ? (state.online.waitingList || []) : [];
+        chips.classList.toggle('hidden', list.length === 0);
+        chips.innerHTML = list.map(n => `<div class="flex items-center gap-1"><span class="w-4 h-4 rounded-full bg-sky-900 border border-sky-400/60 flex items-center justify-center text-[8px]">⏳</span><span class="text-sky-100 truncate max-w-[110px]">${escapeHtml(n)}</span><span class="text-sky-300/80">• ván sau</span></div>`).join('');
+        const ban = document.getElementById('spectatorBanner');
+        const v = state.onlineMode ? state.online.viewer : 'player';
+        ban.classList.toggle('hidden', !v || v === 'player');
+        ban.textContent = v === 'pending' ? '⏳ Đang chờ Chủ bàn duyệt vào bàn...' : v === 'waiting' ? '👀 Đã được duyệt — bạn sẽ vào chơi từ ván sau' : '👀 Đang xem bàn';
       }
 
       function playOnlineFx(e, msg, L) {
@@ -2253,7 +2453,8 @@
           }
           case 'open': SFX.flip(); break;
           case 'counter': SFX.flip(); speakText(e.text); break;
-          case 'chui': SFX.chui(); break;
+          case 'show': SFX.flip(); speakThrottled(e.text); break; // ngửa cho xem, không hô Đè
+          case 'chui': SFX.chui(); speakThrottled(e.text); break;
           case 'special':
             SFX.special(); triggerCallSplash(e.text); speakText(e.text);
             showToast(`${who ? who.name : ''}: ${e.text.toUpperCase()}`, 'rose');
@@ -2263,6 +2464,13 @@
           case 'haquan': SFX.flip(); showToast(e.text, 'emerald'); break;
           case 'trang': SFX.ketFanfare(); triggerCallSplash(e.text); speakText(e.text); break;
         }
+      }
+
+      let lastSpeakAt = 0;
+      function speakThrottled(text) {
+        if (Date.now() - lastSpeakAt < 700) return; // nhiều nhà chui cùng lúc → chỉ đọc 1 câu
+        lastSpeakAt = Date.now();
+        speakText(text);
       }
 
       function onlineSend(type, payload = {}) {
@@ -2327,14 +2535,13 @@
         document.getElementById('btnNextTrick').classList.add('hidden');
 
         state.phase = 'preparing';
-        document.getElementById('btnHostStartDeal').classList.remove('hidden');
         renderAll();
       }
 
       function start5sDealingSequence() {
         clearTimers();
         state.phase = 'dealing';
-        document.getElementById('btnHostStartDeal').classList.add('hidden');
+        document.getElementById('readyCountdownBox').classList.add('hidden');
         const box = document.getElementById('dealingBox');
         const txt = document.getElementById('dealingText');
         const bar = document.getElementById('dealingBar');
@@ -2418,56 +2625,72 @@
         }, 2300);
       }
 
-      function start60sHostDealWait() {
-        if (state.readyTimer) { clearInterval(state.readyTimer); state.readyTimer = null; }
-        const box = document.getElementById('readyCountdownBox');
-        const txt = document.getElementById('readyCountdownText');
-        const btnDealNow = document.getElementById('btnDealNow');
-        const btnSimLeave = document.getElementById('btnSimLeaveDuringReady');
-        box.classList.remove('hidden');
-        btnDealNow.classList.remove('hidden');
-        btnSimLeave.classList.remove('hidden');
-        btnDealNow.textContent = 'CHIA BÀI';
-        let sec = 60;
-        txt.textContent = `Chờ Chủ phòng bấm CHIA BÀI (${sec}s)...`;
-        state.readyTimer = setInterval(() => {
-          sec -= 1;
-          if (sec <= 0) {
-            clearInterval(state.readyTimer); state.readyTimer = null;
-            box.classList.add('hidden');
-            prepareNextRound();
-          } else {
-            txt.textContent = `Chờ Chủ phòng bấm CHIA BÀI (${sec}s)...`;
+      // ============================================================
+      // NÚT CHIA BÀI DUY NHẤT GIỮA BÀN (+ đếm lùi 60s tự chia, tránh treo bàn)
+      // ============================================================
+      function isMatchEndLocal() { return state.maxRounds > 0 && state.roundNumber >= state.maxRounds; }
+      function dealBoxInfo() {
+        const now = Date.now();
+        if (state.screen !== 'game') return { show: false };
+        if (state.onlineMode) {
+          const o = state.online;
+          if (o.viewer && o.viewer !== 'player') return { show: false };
+          if (state.phase === 'preparing') {
+            const enough = state.players.length >= 2;
+            return { show: true, canDeal: state.isOnlineHost && enough, label: 'CHIA BÀI',
+              text: state.isOnlineHost ? (enough ? `Đủ ${state.players.length} người — bấm CHIA BÀI để bắt đầu` : 'Chờ thêm người vào bàn (gửi Mã bàn cho bạn bè)...') : 'Chờ Chủ bàn chia bài...' };
           }
-        }, 1000);
-      }
-
-      function startReadyCountdown() {
-        clearTimers();
-        document.getElementById('summaryModal').classList.add('hidden');
-        document.getElementById('btnRestoreSummary').classList.add('hidden');
-        state.phase = 'ready_countdown';
-        const box = document.getElementById('readyCountdownBox');
-        const txt = document.getElementById('readyCountdownText');
-        const btnDealNow = document.getElementById('btnDealNow');
-        const btnSimLeave = document.getElementById('btnSimLeaveDuringReady');
-        box.classList.remove('hidden');
-        btnDealNow.classList.add('hidden');
-        btnSimLeave.classList.remove('hidden');
-
-        let sec = 5;
-        txt.textContent = `Sẵn sàng chia ván mới sau ${sec}s...`;
-        state.readyTimer = setInterval(() => {
-          sec -= 1;
-          if (sec <= 0) {
-            clearInterval(state.readyTimer); state.readyTimer = null;
-            box.classList.add('hidden');
-            prepareNextRound();
-          } else {
-            txt.textContent = `Sẵn sàng chia ván mới sau ${sec}s...`;
+          if (state.phase === 'roundEnd') {
+            if (o.matchOver) return { show: true, canDeal: state.isOnlineHost, label: 'TRẬN MỚI', text: state.isOnlineHost ? 'Hết trận — bấm để mở trận mới' : 'Hết trận — chờ Chủ bàn mở trận mới' };
+            const left = o.autoDealAt ? Math.max(0, Math.ceil((o.autoDealAt - (now + o.clockSkew)) / 1000)) : 0;
+            return { show: true, canDeal: state.isOnlineHost, label: 'CHIA BÀI', text: `${state.isOnlineHost ? 'Bấm CHIA BÀI, hoặc t' : 'Chờ Chủ bàn chia • T'}ự chia sau ${Math.min(60, left)}s` };
           }
-        }, 1000);
+          return { show: false };
+        }
+        if (state.phase === 'preparing') return { show: true, canDeal: true, label: 'CHIA BÀI', text: 'Bấm CHIA BÀI để bắt đầu ván mới' };
+        if (state.phase === 'roundEnd') {
+          if (isMatchEndLocal()) return { show: true, canDeal: true, label: 'TRẬN MỚI', text: 'Hết trận!' };
+          const ld = state.localDeal || {};
+          if (ld.paused) return { show: true, canDeal: true, label: 'CHIA BÀI', text: 'Có người vừa rời bàn! Chủ bàn bấm chia lại.' };
+          const left = ld.autoDealAt ? Math.max(0, Math.ceil((ld.autoDealAt - now) / 1000)) : 60;
+          return { show: true, canDeal: true, simLeave: true, label: 'CHIA BÀI', text: `Bấm CHIA BÀI, hoặc tự chia sau ${Math.min(60, left)}s` };
+        }
+        return { show: false };
       }
+      function renderDealBox() {
+        const info = dealBoxInfo();
+        const box = document.getElementById('readyCountdownBox');
+        box.classList.toggle('hidden', !info.show);
+        if (!info.show) return;
+        document.getElementById('readyCountdownText').textContent = info.text;
+        const btn = document.getElementById('btnDealNow');
+        btn.classList.toggle('hidden', !info.canDeal);
+        btn.textContent = info.label;
+        document.getElementById('btnSimLeaveDuringReady').classList.toggle('hidden', !(info.simLeave && !state.onlineMode));
+      }
+      function onDealNow() {
+        if (state.onlineMode) { onlineSend('host_deal'); return; }
+        if (state.phase === 'roundEnd' && isMatchEndLocal()) { startNewMatch(); }
+        else if (state.phase === 'roundEnd') prepareNextRound();
+        if (state.phase === 'preparing') start5sDealingSequence();
+      }
+      function autoCloseSummaryIfDue() {
+        const modal = document.getElementById('summaryModal');
+        if (modal.classList.contains('hidden') || state.summaryPinned || !state.summaryShownAt) return;
+        if (Date.now() - state.summaryShownAt >= 10000) {
+          modal.classList.add('hidden');
+          document.getElementById('btnRestoreSummary').classList.remove('hidden');
+        }
+      }
+      setInterval(() => {
+        if (state.screen !== 'game') return;
+        autoCloseSummaryIfDue();
+        if (!state.onlineMode && state.phase === 'roundEnd' && !isMatchEndLocal()) {
+          const ld = state.localDeal || {};
+          if (!ld.paused && ld.autoDealAt && Date.now() >= ld.autoDealAt) onDealNow();
+        }
+        renderDealBox();
+      }, 1000);
 
       function beginTrick() {
         commitPendingTrickToWonAndTrash();
@@ -2857,7 +3080,7 @@
         const leadType = state.leadCombo.type;
         for (const k of Object.keys(state.trickPlays)) {
           const p = state.trickPlays[k];
-          if (p.status === 'revealed' && p.combo && p.combo.type === leadType && p.combo.strength > best) best = p.combo.strength;
+          if (p.status === 'revealed' && p.combo && p.combo.type === leadType && p.combo.strength > best && !violatesFirstTurnBan(p.cards, state)) best = p.combo.strength;
         }
         return best;
       }
@@ -2878,18 +3101,26 @@
         }
       }
 
+      function isValidCounterPlay(play) {
+        return !!(play && play.combo && state.leadCombo && play.combo.type === state.leadCombo.type && !violatesFirstTurnBan(play.cards, state));
+      }
+
       function applyRevealDecision(playerIdx, doFlip) {
         state.revealQueue.shift();
         const play = state.trickPlays[playerIdx];
         if (doFlip) {
+          // Ngửa luôn được (kể cả bộ không hợp lệ — ngửa cho vui, không tính ăn). Chỉ hô "Đè / ... đây" khi to hơn thật
+          const beats = isValidCounterPlay(play) && play.combo.strength > getCurrentHighestRevealedStrength();
+          const label = play.combo ? play.combo.label : play.cards.map(c => c.name).join(' + ');
           play.status = 'revealed';
           SFX.flip();
-          speakRandom('counter', { label: play.combo.label });
-          addLog(`${state.players[playerIdx].name} ngửa bài: ${play.combo.label}.`);
+          speakRandom(beats ? 'counter' : 'show', { label });
+          addLog(`${state.players[playerIdx].name} ngửa bài: ${label}${beats ? '' : ' (không ăn)'}.`);
         } else {
           addCardsToTrash(play.cards);
           delete state.trickPlays[playerIdx];
           SFX.chui();
+          speakRandom('chui');
           addLog(`${state.players[playerIdx].name} trẩm/chui bài vào Mô Rác.`);
         }
         processNextRevealChoice();
@@ -2904,7 +3135,7 @@
         for (let step = 1; step < state.playerCount; step++) {
           const idx = (state.leadPlayerIdx + step) % state.playerCount;
           const play = state.trickPlays[idx];
-          if (play && play.status === 'revealed' && play.combo && play.combo.type === leadType && play.combo.strength > bestStrength) {
+          if (play && play.status === 'revealed' && play.combo && play.combo.type === leadType && play.combo.strength > bestStrength && !violatesFirstTurnBan(play.cards, state)) {
             bestStrength = play.combo.strength;
             winnerIdx = idx;
           }
@@ -3113,23 +3344,8 @@
       }
 
       function getTraditionalKetPoints(combo) {
-        const c = state.adminCfg;
-        if (combo.type === 'ketlon') return state.playerCount === 3 ? c.tradLon3 : c.tradLon24;
-        if (combo.type === 'pair') return (combo.rank === 1 && combo.color === 'black') ? c.tradTotDen : c.tradDoiKhac;
-        if (combo.type === 'triple') return c.tradBoBa;
-        if (combo.type === 'quad') return combo.color === 'black' ? c.tradTuDen : c.tradTuDo;
-        if (combo.type === 'quint') return combo.color === 'black' ? c.tradNguDen : c.tradNguDo;
-        return 0;
-      }
-
-      function getModernKetBonus(combo) {
-        const c = state.adminCfg;
-        if (combo.type === 'ketlon') return state.playerCount === 3 ? c.modLon3 : c.modLon24;
-        if (combo.type === 'pair') return (combo.rank === 1 && combo.color === 'black') ? c.modTotDen : c.modDoiKhac;
-        if (combo.type === 'triple') return c.modBoBa;
-        if (combo.type === 'quad') return c.modTuTu;
-        if (combo.type === 'quint') return combo.color === 'black' ? c.modNguDen : c.modNguDo;
-        return 0;
+        const k = ketKeyOf(combo);
+        return k ? state.adminCfg.trad[k][pIdxOf(state.playerCount)] : 0;
       }
 
       function finishRound(ketResult) {
@@ -3139,74 +3355,23 @@
         state.phase = 'roundEnd';
         const trang = ketResult && ketResult.trang ? ketResult.trang : null;
         if (trang) ketResult = null;
-        // Mức Bình cố định: Tay 2 = 8 lá, Tay 3 = 3 lá, Tay 4 = 2 lá
-        const avgCards = getBinh(state.playerCount);
-        let eventSummary = '';
+        const payerIdx = ketResult ? (ketResult.isRedTotOverBlackTot ? ketResult.loserIdx : ketResult.denPlayerIdx) : null;
+        const res = computeRoundScores({
+          n: state.playerCount,
+          won: state.players.map(p => p.wonCards),
+          names: state.players.map(p => p.name),
+          mode: state.scoreMode,
+          cfg: state.adminCfg,
+          ket: ketResult ? {
+            winnerIdx: ketResult.winnerIdx, combo: ketResult.combo, isOverridden: ketResult.isOverridden,
+            payerIdx: payerIdx ?? null,
+            payerKind: payerIdx === null || payerIdx === undefined ? null : (ketResult.isRedTotOverBlackTot ? 'de' : 'den')
+          } : null,
+          trang: trang ? { playerIdx: trang.playerIdx, color: trang.color } : null
+        });
+        state.players.forEach((p, i) => { p.roundScore = res.scores[i]; p.note = res.notes[i]; p.totalScore += p.roundScore; });
+        const eventSummary = res.summary + (ketResult && ketResult.denReason ? ` — ${ketResult.denReason}` : '');
 
-        if (trang) {
-          const colorName = trang.color === 'black' ? 'Toàn Đen' : 'Toàn Đỏ';
-          state.players.forEach(p => {
-            if (p.id === trang.playerIdx) { p.roundScore = trang.perHouse * (state.playerCount - 1); p.note = `Ăn trắng ${colorName} (+${p.roundScore})`; }
-            else { p.roundScore = -trang.perHouse; p.note = `Trả ăn trắng (-${trang.perHouse})`; }
-          });
-          eventSummary = `${state.players[trang.playerIdx].name} ĂN TRẮNG ${colorName.toUpperCase()} (${trang.perHouse} lá/nhà)`;
-        } else if (state.scoreMode === 'traditional') {
-          if (!ketResult) {
-            state.players.forEach(p => { p.roundScore = p.wonCards - avgCards; p.note = `Ăn ${p.wonCards} • Bình ${avgCards}`; });
-          } else {
-            const kp = getTraditionalKetPoints(ketResult.combo);
-            const wIdx = ketResult.winnerIdx;
-            let winnerGain = 0, denDebt = 0;
-            state.players.forEach(p => {
-              if (p.id === wIdx) return;
-              const diff = p.wonCards - kp;
-              if (diff >= 0) { p.roundScore = diff; p.note = `Ăn dư (+${diff})`; }
-              else {
-                const owe = -diff;
-                if (ketResult.isRedTotOverBlackTot && p.id !== ketResult.loserIdx) { p.roundScore = 0; p.note = 'Được đền hộ'; denDebt += owe; }
-                else if (ketResult.denPlayerIdx !== null && p.id !== ketResult.denPlayerIdx) {
-                  const short = Math.max(0, avgCards - p.wonCards);
-                  p.roundScore = -short; p.note = short > 0 ? `Thiếu quân (-${short})` : 'Được đền Kết';
-                  winnerGain += short; denDebt += Math.max(0, owe - short);
-                } else { p.roundScore = -owe; p.note = `Thua Kết (-${owe})`; winnerGain += owe; }
-              }
-            });
-            if (ketResult.isRedTotOverBlackTot) {
-              const l = state.players[ketResult.loserIdx]; l.roundScore -= denDebt; l.note = `Đền cả bàn (${l.roundScore})`; winnerGain += denDebt;
-            } else if (ketResult.denPlayerIdx !== null) {
-              const d = state.players[ketResult.denPlayerIdx]; d.roundScore -= denDebt; d.note = `Bị ĐỀN Hàng Đỏ (${d.roundScore})`; winnerGain += denDebt;
-            }
-            state.players[wIdx].roundScore = winnerGain;
-            state.players[wIdx].note = `Thắng ${ketResult.combo.label} (${kp}đ)`;
-            eventSummary = `${state.players[wIdx].name} ăn ${ketResult.combo.label} (${kp}đ)`;
-          }
-        } else {
-          state.players.forEach(p => { p.roundScore = p.wonCards - avgCards; p.note = `Ăn ${p.wonCards} • Bình ${avgCards}`; });
-          if (ketResult) {
-            const wIdx = ketResult.winnerIdx;
-            if (ketResult.isRedTotOverBlackTot) {
-              const pen = (state.playerCount - 1) * state.adminCfg.modDeMult;
-              state.players[wIdx].roundScore += pen; state.players[wIdx].note += ` + Đè (+${pen})`;
-              state.players[ketResult.loserIdx].roundScore -= pen; state.players[ketResult.loserIdx].note += ` - Đền (-${pen})`;
-              eventSummary = `${state.players[wIdx].name} Đè Tốt Đỏ (+${pen}đ)`;
-            } else {
-              const bonus = getModernKetBonus(ketResult.combo);
-              if (ketResult.denPlayerIdx !== null) {
-                const tb = bonus * (state.playerCount - 1);
-                state.players[wIdx].roundScore += tb; state.players[ketResult.denPlayerIdx].roundScore -= tb;
-                eventSummary = `${state.players[wIdx].name} Kết (+${tb}đ), ${state.players[ketResult.denPlayerIdx].name} bị ĐỀN!`;
-              } else {
-                state.players.forEach(p => {
-                  if (p.id === wIdx) p.roundScore += bonus * (state.playerCount - 1);
-                  else p.roundScore -= bonus;
-                });
-                eventSummary = `${state.players[wIdx].name} ăn ${ketResult.combo.label} (+${bonus}đ/nhà)`;
-              }
-            }
-          }
-        }
-
-        state.players.forEach(p => { p.totalScore += p.roundScore; });
         const maxRoundScore = Math.max(...state.players.map(p => p.roundScore));
         const roundTopPlayer = state.players.find(p => p.roundScore === maxRoundScore);
         if (ketResult) state.lastRoundWinnerIdx = ketResult.winnerIdx;
@@ -3218,11 +3383,10 @@
           scores: state.players.map(p => ({ id: p.id, name: p.name, roundScore: p.roundScore, totalScore: p.totalScore }))
         });
         pushChatMessage('Hệ thống', `Ván ${state.roundNumber}: ${eventSummary || 'Hết bài thường'}`, true);
+        // 10s xem tổng kết → đếm lùi 60s rồi tự chia (Chủ bàn bấm CHIA BÀI để chia sớm)
+        state.localDeal = { autoDealAt: Date.now() + 70000, paused: false };
         renderAll();
         showSummaryModal(eventSummary);
-        if (!(state.maxRounds > 0 && state.roundNumber >= state.maxRounds)) {
-          start60sHostDealWait();
-        }
       }
 
       // ============================================================
@@ -3239,8 +3403,7 @@
         const color = monoColorOf(dealt);
         const handIds = new Set(p.hand.map(c => c.id));
         const recovered = dealt.filter(c => !handIds.has(c.id));
-        const perHouse = getTrangPerHouse(color, state.playerCount);
-        const tr = { playerIdx: idx, color, cards: dealt, recovered, perHouse };
+        const tr = { playerIdx: idx, color, cards: dealt, recovered };
         state.trangDone = true;
         state.lastTrangResult = tr;
         commitPendingTrickToWonAndTrash();
@@ -3487,10 +3650,11 @@
         bar.classList.toggle('hidden', !showRevealChoice);
         if (showRevealChoice) {
           const hp = state.trickPlays[0];
-          const canFlipValid = hp && hp.combo && state.leadCombo && hp.combo.type === state.leadCombo.type && !violatesFirstTurnBan(hp.cards, state);
-          btnFlip.disabled = !canFlipValid;
-          btnFlip.classList.toggle('opacity-40', !canFlipValid);
-          btnFlip.textContent = 'NGỬA BÀI';
+          const lp = state.trickPlays[state.leadPlayerIdx];
+          const canWin = hp && hp.combo && state.leadCombo && hp.combo.type === state.leadCombo.type && !violatesFirstTurnBan(hp.cards, state) && (!lp || !lp.combo || hp.combo.strength > lp.combo.strength);
+          btnFlip.disabled = false; // Luôn cho ngửa — không hợp lệ thì ngửa cho vui
+          btnFlip.classList.remove('opacity-40');
+          btnFlip.textContent = canWin ? 'NGỬA BÀI' : 'NGỬA (cho vui)';
         }
 
         const callInfo = document.getElementById('callInfo');
@@ -3539,6 +3703,82 @@
         }
       }
 
+      // ============================================================
+      // HÌNH HỌC QUẠT BÀI: mép trên mỗi quân lộ đủ (tên + chữ Hán), tự co cỡ bài vừa màn hình
+      // ============================================================
+      let lastHandSig = '';
+      let lastFanGeo = null;
+      function computeFanGeometry(n, maxDrop = 0.62) {
+        const stage = document.getElementById('fanContainer');
+        let availW = Math.max(260, (stage && stage.clientWidth ? stage.clientWidth : window.innerWidth) - 12);
+        // Chat ghim góc phải-dưới trên PC: quạt bài chừa chỗ hai bên để không chui dưới hộp chat
+        if (!document.body.classList.contains('chat-float')) {
+          const cb = document.getElementById('tableChatBox');
+          const cw = cb && !cb.classList.contains('chat-collapsed') ? cb.offsetWidth + 16 : 60;
+          availW = Math.max(260, availW - 2 * cw);
+        }
+        const isPhone = window.innerWidth < 640;
+        const wMaxByH = Math.floor((window.innerHeight * (isPhone ? 0.2 : 0.25)) / 2.735);
+        const Wmax = Math.max(34, Math.min(isPhone ? 60 : 76, wMaxByH));
+        const ratio = 2.735;
+        let best = null;
+        const cnt = Math.max(1, n);
+        for (const f of [1.0, 0.92, 0.85, 0.78]) {
+          for (let W = Wmax; W >= 30; W -= 1) {
+            const H = W * ratio;
+            let pick = null;
+            for (let R = H * 7; R >= H * 1.12; R -= H * 0.08) {
+              const step = Math.atan((f * W) / R);
+              const half = ((cnt - 1) * step) / 2;
+              const width = 2 * (R * Math.sin(half) + (W / 2) * Math.cos(half));
+              const drop = R * (1 - Math.cos(half)) + (W / 2) * Math.sin(half);
+              if (width <= availW && drop <= H * maxDrop) { pick = { W, H, R, step: (step * 180) / Math.PI, f }; break; }
+              if (drop > H * maxDrop) break; // cong quá → thử cỡ bài nhỏ hơn
+            }
+            if (pick) { const score = W * (f >= 1 ? 1 : f); if (!best || score > best.score) best = { ...pick, score }; break; }
+          }
+          if (best && best.f >= 1 && best.W >= Wmax - 6) break; // đủ đẹp: lộ trọn mép trên với cỡ bài gần tối đa
+        }
+        if (!best) best = { W: 30, H: 30 * ratio, R: 30 * ratio * 1.5, step: 6, f: 0.7 };
+        best.lift = Math.round(best.H * 0.13);
+        best.bottom = Math.round(best.H * 0.2);
+        return best;
+      }
+      // Điện thoại dọc nhiều bài (>9 lá): xòe 2 hàng để bài to, dễ chọn mà vẫn lộ đủ mép trên
+      function computeHandLayout(n) {
+        const isPhonePortrait = window.innerWidth < 640 && window.innerHeight > window.innerWidth;
+        if (isPhonePortrait && n > 9) {
+          const back = Math.ceil(n / 2), front = n - back;
+          const g = computeFanGeometry(back, 0.4);
+          g.rows = [{ count: back, gap: Math.round(g.W * 1.3) }, { count: front, gap: 0 }];
+          g.extraH = g.rows[0].gap;
+          return g;
+        }
+        const g = computeFanGeometry(n);
+        g.rows = [{ count: n, gap: 0 }];
+        g.extraH = 0;
+        return g;
+      }
+
+      function applyFanStage(geo) {
+        lastFanGeo = geo;
+        const stageEl = document.querySelector('#fanContainer .fan-stage') || document.getElementById('fanContainer');
+        const layer = document.getElementById('fanCardsLayer');
+        layer.style.setProperty('--fw', geo.W + 'px');
+        layer.querySelectorAll('.tc-card');
+        // Đảm bảo mép trên các lá ngoài cùng luôn nằm trên cụm nút điều khiển (không bị che)
+        const hub = document.querySelector('#fanContainer .sandinh-hub');
+        const hubH = hub ? hub.offsetHeight : 70;
+        const half = ((Math.max(1, geo.rows ? geo.rows[geo.rows.length - 1].count : 1) - 1) * geo.step * Math.PI / 180) / 2;
+        const drop = geo.R * (1 - Math.cos(half)) + (geo.W / 2) * Math.sin(half);
+        geo.bottom = Math.max(geo.bottom, Math.round(hubH + 4 - (geo.H - drop - geo.W * 0.85)));
+        if (stageEl && stageEl.classList.contains('fan-stage')) {
+          stageEl.style.height = Math.round(geo.H + geo.bottom + (geo.extraH || 0) + 14) + 'px';
+          stageEl.style.marginTop = -Math.round(geo.H * 0.42 + (geo.extraH || 0) * 0.6) + 'px';
+        }
+        document.documentElement.style.setProperty('--fan-bottom', geo.bottom + 'px');
+      }
+
       function isHumanActionPhase() {
         return ['lead', 'follow', 'vay_counter', 'special_discard'].includes(state.phase) && state.turnIdx === 0;
       }
@@ -3564,7 +3804,7 @@
           updateHandSelectionVisual();
           return;
         }
-        if (!isHumanActionPhase()) return;
+        if (!isHumanActionPhase() && !getMyAbilities().sp) return; // chưa tới lượt vẫn chọn được Tốt để Trình làng
         SFX.tap();
         if (state.selectedIds.has(cardId)) state.selectedIds.delete(cardId);
         else state.selectedIds.add(cardId);
@@ -3583,7 +3823,8 @@
           el.classList.remove('deal-anim');
           if (isFan) {
             const deg = Number(el.dataset.deg || 0);
-            el.style.transform = `rotate(${deg}deg) translateY(${isSel || state.swapFirstCardId === id ? -24 : 0}px)`;
+            const gap = Number(el.dataset.rowGap || 0);
+            el.style.transform = `translateY(${-gap}px) rotate(${deg}deg) translateY(${isSel || state.swapFirstCardId === id ? -(lastFanGeo ? lastFanGeo.lift : 22) : 0}px)`;
           }
         });
         renderActionButtonsState();
@@ -3643,7 +3884,7 @@
           med.classList.toggle('dealer-glow', state.dealerIdx === 0);
           document.getElementById('fanDealerTag').classList.toggle('hidden', state.dealerIdx !== 0);
           document.getElementById('fanNameLabel').textContent = human.name;
-          document.getElementById('fanStatsLabel').textContent = `${human.totalScore > 0 ? '+' + human.totalScore : human.totalScore}đ • Ăn ${human.wonCards || 0}`;
+          document.getElementById('fanStatsLabel').textContent = `${human.totalScore > 0 ? '+' + human.totalScore : human.totalScore}đ`;
 
           const fSp = document.getElementById('fanBtnSpecial');
           fSp.classList.toggle('hidden', !sp);
@@ -3655,33 +3896,40 @@
           document.getElementById('fanBtnHaQuan').classList.toggle('hidden', !canHaQuan);
 
           const layer = document.getElementById('fanCardsLayer');
+          const geo = computeHandLayout(realHand.length);
+          const sig = JSON.stringify(['fan', realHand.map(c => c.id), isTurn, state.manualSortMode, banNow, state.phase === 'lead', geo.W, geo.R, geo.step, geo.rows.length]);
+          if (sig === lastHandSig && !doDeal) {
+            // Không có gì thay đổi trên tay mình → giữ nguyên quạt, chỉ cập nhật lá đang chọn (không xòe lại)
+            updateHandSelectionVisual();
+            return;
+          }
+          lastHandSig = sig;
+          applyFanStage(geo);
+          layer.classList.add('no-trans');
           layer.innerHTML = cardsHtml;
           const cardEls = layer.querySelectorAll('.tc-card');
-          const n = cardEls.length;
-          const isMobile = window.innerWidth < 640;
-          const shortScreen = window.innerHeight < 640;
-          const stepDeg = isMobile
-            ? (n >= 13 ? 4.4 : n >= 9 ? 5.8 : 7.2)
-            : (n >= 13 ? 4.9 : n >= 9 ? 6.2 : 7.5);
-          const totalSpan = (n - 1) * stepDeg;
-          const startDeg = -totalSpan / 2;
-          const cardW = cardEls[0] ? cardEls[0].offsetWidth : 58;
-
+          // Gán từng lá vào hàng (hàng sau cao hơn, hàng trước thấp hơn)
+          const slots = [];
+          geo.rows.forEach((row, ri) => { for (let k = 0; k < row.count; k++) slots.push({ ri, k, row }); });
           cardEls.forEach((el, i) => {
-            const deg = startDeg + i * stepDeg;
+            const slot = slots[i] || { ri: 0, k: i, row: geo.rows[0] };
+            const deg = -((slot.row.count - 1) * geo.step) / 2 + slot.k * geo.step;
             const id = el.getAttribute('data-card-id');
             const isSel = state.selectedIds.has(id) || state.swapFirstCardId === id;
             el.dataset.deg = String(deg);
-            el.style.marginLeft = `-${Math.round(cardW / 2)}px`;
+            el.dataset.rowGap = String(slot.row.gap);
+            el.style.marginLeft = `-${Math.round(geo.W / 2)}px`;
             el.style.zIndex = String(i + 1); // Giữ nguyên thứ tự lớp, chọn bài không che lá phía sau
-            el.style.transform = `rotate(${deg}deg) translateY(${isSel ? (shortScreen ? -18 : -24) : 0}px)`;
+            el.style.transformOrigin = `center ${Math.round(geo.R)}px`;
+            el.style.transform = `translateY(${-slot.row.gap}px) rotate(${deg}deg) translateY(${isSel ? -geo.lift : 0}px)`;
             if (doDeal) el.style.animationDelay = `${i * 32}ms`;
             el.addEventListener('click', () => handleHandCardClick(id));
           });
+          requestAnimationFrame(() => requestAnimationFrame(() => layer.classList.remove('no-trans')));
         } else {
           document.getElementById('humanNameLabel').textContent = human.name;
           document.getElementById('humanDealerBadge').classList.toggle('hidden', state.dealerIdx !== 0);
-          document.getElementById('humanWonBadge').textContent = `Ăn: ${human.wonCards || 0}`;
+          document.getElementById('humanWonBadge').classList.add('hidden');
           document.getElementById('humanScoreBadge').textContent = `${human.totalScore}đ`;
 
           const spBtn = document.getElementById('btnDeclareSpecial');
@@ -3695,6 +3943,9 @@
 
           // 1 HÀNG DUY NHẤT cho cả 16 quân: tự tính độ chồng vừa khít màn hình
           const handEl = document.getElementById('humanHandFlat');
+          const sigF = JSON.stringify(['flat', realHand.map(c => c.id), isTurn, state.manualSortMode, banNow, state.phase === 'lead', handEl.clientWidth]);
+          if (sigF === lastHandSig && !doDeal) { updateHandSelectionVisual(); return; }
+          lastHandSig = sigF;
           handEl.innerHTML = cardsHtml;
           const cardEls = handEl.querySelectorAll('.tc-card');
           const n = cardEls.length;
@@ -3723,6 +3974,11 @@
         const isTurn = isHumanActionPhase();
 
         let disabled = true, btnText = 'Chờ lượt', msg = state.manualSortMode ? 'Chế độ xếp tay: bấm 2 lá để đổi chỗ.' : 'Đang chờ lượt...';
+        const abil = getMyAbilities();
+        if (abil.sp && !state.manualSortMode) {
+          const v = validateSpecialSelectionLocal(selected);
+          msg = v ? `Bấm TRÌNH LÀNG: ${v.combo.label}${v.steals ? ' (cướp cái)' : ''}` : 'Có thể Trình làng: chọn 4–5 Tốt cùng màu rồi bấm TRÌNH LÀNG.';
+        }
 
         if (!state.manualSortMode && isTurn) {
           if (state.phase === 'lead') {
@@ -3782,20 +4038,28 @@
         document.getElementById('approveCountBadge').textContent = String(state.pendingJoinRequests.length);
 
         const inGame = state.screen === 'game';
+        renderDealBox();
         document.querySelectorAll('.sim-only').forEach(el => el.classList.toggle('hidden', state.onlineMode));
         const nsw = document.getElementById('netSignalWrap');
         if (nsw) { nsw.classList.toggle('hidden', !(state.onlineMode && inGame)); nsw.classList.toggle('inline-flex', state.onlineMode && inGame); }
-        ['hdrRoomBadge', 'hdrRoundBadge', 'btnDisconnectSim', 'btnHostApprove', 'btnScoreboard', 'btnVoteSeat', 'btnShareRoom', 'btnLobby'].forEach(id => {
+        ['hdrRoomBadge', 'hdrRoundBadge', 'btnDisconnectSim', 'btnHostApprove', 'btnScoreboard', 'btnVoteSeat', 'btnShareRoom', 'btnLobby', 'btnRoomConfig', 'btnChatHdr'].forEach(id => {
           document.getElementById(id).classList.toggle('hidden', !inGame);
         });
+        if (state.onlineMode) document.getElementById('btnDisconnectSim').classList.add('hidden');
+        // Nút Duyệt chỉ cho Chủ bàn khi Online (bot-mode vẫn giữ để mô phỏng)
+        if (state.onlineMode && !state.isOnlineHost) { document.getElementById('btnHostApprove').classList.add('hidden'); document.getElementById('mBtnHostApprove').classList.add('hidden'); }
+        const pendN = (state.pendingJoinRequests || []).length;
+        const mb = document.getElementById('menuBadge');
+        mb.textContent = String(pendN);
+        mb.classList.toggle('hidden', !(inGame && pendN > 0 && (!state.onlineMode || state.isOnlineHost)));
         if (inGame) {
           document.getElementById('hdrRoomBadge').textContent = `${state.roomCode} (${state.playerCount}đ)${state.roomPass ? ' 🔒' : ''}`;
           document.getElementById('hdrRoundBadge').textContent = state.maxRounds > 0 ? `Ván ${state.roundNumber}/${state.maxRounds}` : `Ván ${state.roundNumber}`;
           document.getElementById('cornerRoomCode').textContent = `Bàn: ${state.roomCode}${state.roomPass ? ' 🔒' : ''}`;
           document.getElementById('cornerRoundInfo').textContent = `Ván ${state.roundNumber}${state.maxRounds > 0 ? '/' + state.maxRounds : ''} • ${state.playerCount} người`;
           document.getElementById('cornerStakeInfo').textContent = state.scoreMode === 'traditional'
-            ? `Truyền thống • Tốt đen ${state.adminCfg.tradTotDen}đ`
-            : `Hiện đại • Thưởng Tốt đen +${state.adminCfg.modTotDen}đ`;
+            ? `Truyền thống • Bình ${getBinh(state.playerCount)} • Kết đôi ${state.adminCfg.trad.doiKhac[pIdxOf(state.playerCount)]}đ`
+            : `Hiện đại • Bình ${getBinh(state.playerCount)} • Kết đôi +${state.adminCfg.mod.doiKhac}`;
           const me = state.players[0];
           if (me) {
             document.getElementById('cornerSelfName').textContent = me.name;
@@ -3811,6 +4075,9 @@
 
       function showSummaryModal(eventSummary) {
         const isMatchEnd = state.maxRounds > 0 && state.roundNumber >= state.maxRounds;
+        state.summaryShownAt = Date.now();
+        state.summaryPinned = isMatchEnd; // Bảng tổng kết tự đóng sau 10s (trừ khi hết trận)
+        setTimeout(renderDealBox, 0);
         document.getElementById('summarySubtitle').textContent = isMatchEnd ? `CHUNG CUỘC ${state.maxRounds} VÁN` : `Tổng kết Ván ${state.roundNumber}`;
         const ranked = state.players.slice().sort((a, b) => (isMatchEnd ? b.totalScore - a.totalScore : b.roundScore - a.roundScore));
         document.getElementById('summaryHeadline').textContent = isMatchEnd
@@ -4080,10 +4347,25 @@
         }
         function onHumanClear() { SFX.tap(); state.selectedIds.clear(); state.swapFirstCardId = null; updateHandSelectionVisual(); }
         function onHumanSpecial() {
-          if (onlineSend('declare_special')) return;
-          if (!canDeclareSpecialLocal(0)) return;
-          const sp = findSpecialInHand(state.players[0].hand, state);
-          if (sp) { clearTimers(); executeSpecialDeclaration(0, sp); }
+          const hand = state.players[0].hand;
+          const sel = hand.filter(c => state.selectedIds.has(c.id));
+          const v = validateSpecialSelectionLocal(sel);
+          if (!v) {
+            showToast(state.rules.tuTuTrinh || state.playerCount === 3 ? 'Chọn đúng 4 hoặc 5 Tốt cùng màu rồi bấm TRÌNH LÀNG.' : 'Bàn tắt Tứ tử trình làng — chỉ trình được Ngũ tử.', 'gold');
+            return;
+          }
+          const go = () => {
+            const cardIds = sel.map(c => c.id);
+            state.selectedIds.clear();
+            if (onlineSend('declare_special', { cardIds })) { updateHandSelectionVisual(); return; }
+            if (!canDeclareSpecialLocal(0)) return;
+            clearTimers();
+            executeSpecialDeclaration(0, { kind: v.combo.type, color: v.combo.color, cards: sel, label: v.combo.label, stealsDealer: v.steals });
+          };
+          const sameColor = hand.filter(c => c.rank === 1 && c.color === v.combo.color).length;
+          if (v.combo.type === 'quad' && sameColor === 5) {
+            confirmBox('Bạn đang có Ngũ tử!', 'Chỉ trình Tứ tử thì chỉ được Trình làng, KHÔNG được cướp cái. Chọn đủ 5 Tốt để cướp cái?', 'Vẫn trình Tứ tử', go, 'Chọn lại');
+          } else go();
         }
         function onHumanVay() {
           if (onlineSend('vay')) return;
@@ -4127,7 +4409,6 @@
         document.getElementById('btnRevealFlip').addEventListener('click', () => { if (state.onlineMode && state.wsClient) { state.wsClient.send('reveal_decision', { flip: true }); return; } if (state.phase === 'reveal_choice' && state.turnIdx === 0) applyRevealDecision(0, true); });
         document.getElementById('btnRevealChui').addEventListener('click', () => { if (state.onlineMode && state.wsClient) { state.wsClient.send('reveal_decision', { flip: false }); return; } if (state.phase === 'reveal_choice' && state.turnIdx === 0) applyRevealDecision(0, false); });
         document.getElementById('btnNextTrick').addEventListener('click', () => { if (state.onlineMode) return; SFX.tap(); if (state.nextTrickTimer) { clearInterval(state.nextTrickTimer); state.nextTrickTimer = null; } document.getElementById('btnNextTrick').classList.add('hidden'); state.trickNumber += 1; beginTrick(); });
-        document.getElementById('btnHostStartDeal').addEventListener('click', () => { if (state.onlineMode && state.wsClient) { state.wsClient.send('host_deal'); return; } start5sDealingSequence(); });
 
         document.getElementById('btnSkipKetWait').addEventListener('click', () => {
           if (state.ketTimer) { clearInterval(state.ketTimer); state.ketTimer = null; }
@@ -4147,6 +4428,7 @@
           document.getElementById('btnRestoreSummary').classList.remove('hidden');
         });
         document.getElementById('btnRestoreSummary').addEventListener('click', () => {
+          state.summaryPinned = true; // Tự mở lại thì không tự đóng nữa
           document.getElementById('ketOverlay').classList.add('hidden');
           document.getElementById('summaryModal').classList.remove('hidden');
           document.getElementById('btnRestoreSummary').classList.add('hidden');
@@ -4159,13 +4441,11 @@
           document.getElementById('btnRestoreSummary').classList.remove('hidden');
         });
         document.getElementById('btnSimLeaveDuringReady').addEventListener('click', () => {
-          if (state.readyTimer) { clearInterval(state.readyTimer); state.readyTimer = null; }
-          document.getElementById('readyCountdownText').textContent = 'Có người vừa rời bàn! Chủ bàn bấm chia lại.';
-          pushChatMessage('Hệ thống', 'Một người chơi vừa rời bàn.', true);
-          document.getElementById('btnSimLeaveDuringReady').classList.add('hidden');
-          document.getElementById('btnDealNow').classList.remove('hidden');
+          state.localDeal = { ...(state.localDeal || {}), paused: true };
+          pushChatMessage('Hệ thống', 'Một người chơi vừa rời bàn — dừng đếm, chờ Chủ bàn chia lại.', true);
+          renderDealBox();
         });
-        document.getElementById('btnDealNow').addEventListener('click', () => { prepareNextRound(); start5sDealingSequence(); });
+        document.getElementById('btnDealNow').addEventListener('click', () => { SFX.tap(); onDealNow(); });
 
         function leaveOnlineRoom() {
           if (state.onlineMode && state.wsClient) { state.wsClient.disconnect(true); state.wsClient = null; }
@@ -4212,34 +4492,77 @@
           renderApproveModal(); renderAll();
         });
 
-        // Admin Config
-        function fillAdmin() {
-          const c = state.adminCfg;
-          document.getElementById('cfgTradTotDen').value = c.tradTotDen; document.getElementById('cfgTradDoiKhac').value = c.tradDoiKhac;
-          document.getElementById('cfgTradBoBa').value = c.tradBoBa; document.getElementById('cfgTradTuDen').value = c.tradTuDen;
-          document.getElementById('cfgTradTuDo').value = c.tradTuDo; document.getElementById('cfgTradNguDen').value = c.tradNguDen; document.getElementById('cfgTradNguDo').value = c.tradNguDo; document.getElementById('cfgTradLon24').value = c.tradLon24;
-          document.getElementById('cfgTradLon3').value = c.tradLon3; document.getElementById('cfgModTotDen').value = c.modTotDen;
-          document.getElementById('cfgModDoiKhac').value = c.modDoiKhac; document.getElementById('cfgModBoBa').value = c.modBoBa;
-          document.getElementById('cfgModTuTu').value = c.modTuTu; document.getElementById('cfgModNguDen').value = c.modNguDen; document.getElementById('cfgModNguDo').value = c.modNguDo; document.getElementById('cfgModLon24').value = c.modLon24; document.getElementById('cfgModLon3').value = c.modLon3; document.getElementById('cfgModDeMult').value = c.modDeMult;
-          document.getElementById('cfgTrangDen3').value = c.trangDen3; document.getElementById('cfgTrangDen4').value = c.trangDen4;
-          document.getElementById('cfgTrangDo3').value = c.trangDo3; document.getElementById('cfgTrangDo4').value = c.trangDo4;
+        // Cài đặt bàn chơi (Chủ bàn): điểm Kết theo tay 2/3/4, chế độ, số ván, luật, khóa bàn, mật khẩu
+        const RULE_LABELS = {
+          bocCai: 'Bốc Cái', firstTurnBan: 'Cấm quân đi đầu', trinhLangCounts1: 'Trình làng tính nước 1', tuTuTrinh: 'Tứ tử trình làng',
+          vay: 'Vẩy Đôi', epKet: 'Ép Kết', soQuanTu: 'So Quân Tử (Hạ quân)', den: 'Đền Hàng Đỏ', anTrang: 'Ăn trắng đặc biệt'
+        };
+        let roomCfgMode = 'lobby'; // 'lobby' | 'room'
+        function canEditRoomCfg() {
+          if (roomCfgMode === 'lobby') return true;
+          const between = ['preparing', 'roundEnd', 'idle'].includes(state.phase);
+          return between && (!state.onlineMode || state.isOnlineHost);
         }
-        document.getElementById('btnOpenAdminConfig').addEventListener('click', () => { fillAdmin(); document.getElementById('adminConfigModal').classList.remove('hidden'); });
+        function fillAdmin(cfg) {
+          const c = normalizeAdminCfg(cfg || state.adminCfg);
+          const inp = (id, v, dis) => `<input id="${id}" type="number" min="0" max="99" value="${v}" ${dis ? 'disabled' : ''} class="w-12 sm:w-14 px-1 py-1 rounded bg-emerald-900 border border-emerald-700 text-white text-center disabled:opacity-60" />`;
+          const dis = !canEditRoomCfg();
+          document.getElementById('rcKetTable').innerHTML =
+            `<tr class="text-emerald-200/80"><td class="text-left py-1">Điểm bình</td><td>8</td><td>3</td><td>2</td><td>8/3/2</td></tr>` +
+            KET_KEYS.map(k => `<tr><td class="text-left py-0.5 pr-1 whitespace-nowrap">${KET_LABELS[k]}</td>${[0, 1, 2].map(i => `<td class="py-0.5">${inp(`cfgT_${k}_${i}`, c.trad[k][i], dis)}</td>`).join('')}<td class="py-0.5">${inp(`cfgM_${k}`, c.mod[k], dis)}</td></tr>`).join('');
+          document.getElementById('rcRules').innerHTML = Object.keys(RULE_LABELS).map(k =>
+            `<label class="flex items-center gap-1.5"><input type="checkbox" data-rule="${k}" ${state.rules[k] !== false ? 'checked' : ''} ${dis ? 'disabled' : ''} class="accent-amber-400 w-4 h-4" /><span>${RULE_LABELS[k]}</span></label>`).join('');
+          document.getElementById('rcScoreMode').value = state.scoreMode;
+          document.getElementById('rcMaxRounds').value = state.maxRounds;
+          document.getElementById('rcLocked').checked = Boolean(state.online && state.online.tableLocked);
+          document.getElementById('rcPassword').value = state.roomPass || '';
+          ['rcScoreMode', 'rcMaxRounds', 'rcLocked', 'rcPassword', 'btnSaveAdminCfg', 'btnResetAdminCfg'].forEach(id => { document.getElementById(id).disabled = dis; });
+          document.getElementById('roomCfgGeneral').classList.toggle('hidden', roomCfgMode === 'lobby');
+          document.getElementById('rcLockWrap').classList.toggle('hidden', !state.onlineMode);
+          document.getElementById('roomCfgReadonly').classList.toggle('hidden', !dis);
+          document.getElementById('roomCfgTitle').textContent = roomCfgMode === 'lobby' ? '⚙ Cấu hình điểm Kết (trước khi mở bàn)' : `⚙ Cài đặt bàn ${state.roomCode || ''}`;
+        }
+        function readAdminInputs() {
+          const cfg = { version: 3, trad: {}, mod: {} };
+          KET_KEYS.forEach(k => {
+            cfg.trad[k] = [0, 1, 2].map(i => Number(document.getElementById(`cfgT_${k}_${i}`).value));
+            cfg.mod[k] = Number(document.getElementById(`cfgM_${k}`).value);
+          });
+          return normalizeAdminCfg(cfg);
+        }
+        function openRoomConfig(mode) {
+          roomCfgMode = mode;
+          fillAdmin();
+          document.getElementById('adminConfigModal').classList.remove('hidden');
+        }
+        window.openRoomConfig = openRoomConfig;
+        document.getElementById('btnOpenAdminConfig').addEventListener('click', () => openRoomConfig('lobby'));
         document.getElementById('closeAdminConfig').addEventListener('click', () => document.getElementById('adminConfigModal').classList.add('hidden'));
-        document.getElementById('btnResetAdminCfg').addEventListener('click', () => { state.adminCfg = { ...DEFAULT_ADMIN_CFG }; fillAdmin(); });
+        document.getElementById('btnResetAdminCfg').addEventListener('click', () => fillAdmin(DEFAULT_ADMIN_CFG));
         document.getElementById('btnSaveAdminCfg').addEventListener('click', () => {
-          state.adminCfg = {
-            tradTotDen: Number(document.getElementById('cfgTradTotDen').value) || 8, tradDoiKhac: Number(document.getElementById('cfgTradDoiKhac').value) || 4,
-            tradBoBa: Number(document.getElementById('cfgTradBoBa').value) || 6, tradTuDen: Number(document.getElementById('cfgTradTuDen').value) || 8,
-            tradTuDo: Number(document.getElementById('cfgTradTuDo').value) || 6, tradNguDen: Number(document.getElementById('cfgTradNguDen').value) || 10, tradNguDo: Number(document.getElementById('cfgTradNguDo').value) || 8, tradLon24: Number(document.getElementById('cfgTradLon24').value) || 8,
-            tradLon3: Number(document.getElementById('cfgTradLon3').value) || 9, modTotDen: Number(document.getElementById('cfgModTotDen').value) || 4,
-            modDoiKhac: Number(document.getElementById('cfgModDoiKhac').value) || 2, modBoBa: Number(document.getElementById('cfgModBoBa').value) || 3,
-            modTuTu: Number(document.getElementById('cfgModTuTu').value) || 4, modNguDen: Number(document.getElementById('cfgModNguDen').value) || 5, modNguDo: Number(document.getElementById('cfgModNguDo').value) || 4, modLon24: Number(document.getElementById('cfgModLon24').value) || 4, modLon3: Number(document.getElementById('cfgModLon3').value) || 5, modDeMult: Number(document.getElementById('cfgModDeMult').value) || 3,
-            trangDen3: Number(document.getElementById('cfgTrangDen3').value) || 6, trangDen4: Number(document.getElementById('cfgTrangDen4').value) || 4,
-            trangDo3: Number(document.getElementById('cfgTrangDo3').value) || 4, trangDo4: Number(document.getElementById('cfgTrangDo4').value) || 3
-          };
+          if (!canEditRoomCfg()) return;
+          const cfg = readAdminInputs();
+          state.adminCfg = cfg;
+          try { localStorage.setItem('tamcuc_admin_cfg', JSON.stringify(cfg)); } catch (_) {}
+          if (roomCfgMode === 'room') {
+            const rules = {};
+            document.querySelectorAll('#rcRules [data-rule]').forEach(el => { rules[el.getAttribute('data-rule')] = el.checked; });
+            const scoreMode = document.getElementById('rcScoreMode').value;
+            const maxRounds = Math.max(0, Math.min(99, Number(document.getElementById('rcMaxRounds').value) || 0));
+            if (state.onlineMode) {
+              onlineSend('update_settings', { scoreMode, maxRounds, rules, adminCfg: cfg, locked: document.getElementById('rcLocked').checked, password: document.getElementById('rcPassword').value.trim() });
+              const pw = document.getElementById('rcPassword').value.trim();
+              state.roomPass = pw;
+              try { const m = JSON.parse(localStorage.getItem('tamcuc_room_pass') || '{}'); m[state.roomCode] = pw; localStorage.setItem('tamcuc_room_pass', JSON.stringify(m)); } catch (_) {}
+            } else {
+              state.rules = { ...state.rules, ...rules };
+              state.scoreMode = scoreMode;
+              state.maxRounds = maxRounds;
+              renderAll();
+            }
+          }
           document.getElementById('adminConfigModal').classList.add('hidden');
-          showToast('Đã lưu cấu hình điểm Admin!', 'emerald');
+          showToast(roomCfgMode === 'room' ? 'Đã lưu cài đặt bàn — áp dụng từ ván sau.' : 'Đã lưu cấu hình điểm Kết!', 'emerald');
         });
 
         // Settings
@@ -4424,12 +4747,18 @@
         document.getElementById('btnResetScores').addEventListener('click', () => {
           if (state.onlineMode) { showToast('Bàn Online: điểm tự đặt lại khi bắt đầu trận mới.', 'gold'); return; } state.players.forEach(p => { p.totalScore = 0; p.roundScore = 0; }); state.roundHistory = []; renderScoreboardModal(); renderAll(); showToast('Đã reset bảng điểm!', 'gold'); });
 
-        document.getElementById('btnProfile').addEventListener('click', () => { document.getElementById('inputPlayerName').value = state.guestName; document.getElementById('profileModal').classList.remove('hidden'); });
+        document.getElementById('btnProfile').addEventListener('click', () => { document.getElementById('inputPlayerName').value = baseNameOf(state.guestName); document.getElementById('profileModal').classList.remove('hidden'); });
         document.getElementById('closeProfile').addEventListener('click', () => document.getElementById('profileModal').classList.add('hidden'));
-        document.getElementById('btnRandomGuest').addEventListener('click', () => { document.getElementById('inputPlayerName').value = 'Guest #' + Math.floor(1000 + Math.random() * 9000); });
+        document.getElementById('btnRandomGuest').addEventListener('click', () => { document.getElementById('inputPlayerName').value = 'Guest'; });
         document.getElementById('btnSaveProfile').addEventListener('click', () => {
           const v = document.getElementById('inputPlayerName').value.trim();
-          if (v) { state.guestName = v; try { localStorage.setItem('tamcuc_guest_name', v); } catch (_) {} if (state.players[0]) state.players[0].name = v; renderAll(); }
+          if (v) {
+            state.guestName = composeName(v);
+            try { localStorage.setItem('tamcuc_guest_name', state.guestName); } catch (_) {}
+            if (state.players[0] && !state.onlineMode) state.players[0].name = state.guestName;
+            if (state.onlineMode) showToast(`Tên mới "${state.guestName}" áp dụng khi vào bàn lần sau.`, 'gold');
+            renderAll();
+          }
           document.getElementById('profileModal').classList.add('hidden');
         });
       }
@@ -4476,6 +4805,14 @@
       let fitRaf = 0;
       function scheduleFit() { cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(() => requestAnimationFrame(fitAllVisible)); }
 
+      // Điện thoại: thu nhỏ chữ/nút (rem) cho đỡ chồng lấp; riêng quạt bài của mình vẫn tự co vừa màn hình
+      function applyUiScale() {
+        const m = Math.min(window.innerWidth, window.innerHeight);
+        const fs = m <= 380 ? 13 : m <= 440 ? 14 : m <= 560 ? 15 : 16;
+        document.documentElement.style.fontSize = fs + 'px';
+      }
+      applyUiScale();
+
       function registerServiceWorker() {
         if (!('serviceWorker' in navigator) || location.protocol !== 'https:') return;
         navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -4497,8 +4834,37 @@
         const syncChatCollapsed = () => {
           const collapsed = document.getElementById('chatBodyWrap').classList.contains('hidden');
           document.getElementById('tableChatBox').classList.toggle('chat-collapsed', collapsed);
-          if (!collapsed) { document.getElementById('chatUnreadDot').classList.add('hidden'); const b = document.getElementById('chatMessages'); b.scrollTop = b.scrollHeight; }
+          if (!collapsed) {
+            document.getElementById('chatUnreadDot').classList.add('hidden');
+            document.getElementById('chatHdrDot').classList.add('hidden');
+            const b = document.getElementById('chatMessages'); b.scrollTop = b.scrollHeight;
+          }
         };
+        // Chế độ chat: ghim trong bàn trên PC rộng; màn hẹp/thấp/iPad → chat nổi mở từ nút 💬 trên thanh top
+        let chatModeFloat = null;
+        const updateChatMode = () => {
+          const float = !(window.innerWidth >= 1180 && window.innerHeight >= 640);
+          if (float === chatModeFloat) return;
+          chatModeFloat = float;
+          document.body.classList.toggle('chat-float', float);
+          document.getElementById('chatBodyWrap').classList.toggle('hidden', float);
+          syncChatCollapsed();
+          lastHandSig = '';
+        };
+        window.updateChatMode = updateChatMode;
+        document.getElementById('btnChatHdr').addEventListener('click', (e) => {
+          e.stopPropagation();
+          document.getElementById('chatBodyWrap').classList.toggle('hidden');
+          syncChatCollapsed();
+        });
+        document.addEventListener('click', (e) => {
+          if (!document.body.classList.contains('chat-float')) return;
+          const box = document.getElementById('tableChatBox');
+          if (!box.classList.contains('chat-collapsed') && !box.contains(e.target) && e.target.id !== 'btnChatHdr') {
+            document.getElementById('chatBodyWrap').classList.add('hidden');
+            syncChatCollapsed();
+          }
+        });
         document.getElementById('btnToggleChat').addEventListener('click', () => {
           document.getElementById('chatBodyWrap').classList.toggle('hidden');
           syncChatCollapsed();
@@ -4531,17 +4897,20 @@
           chatMsgEl.addEventListener('touchmove', (e) => { e.stopPropagation(); }, { passive: true });
         }
         document.getElementById('closeThrowMenu').addEventListener('click', () => document.getElementById('throwMenuModal').classList.add('hidden'));
+        document.getElementById('btnKickPlayer').addEventListener('click', () => {
+          const p = state.players[throwTargetPlayerId];
+          document.getElementById('throwMenuModal').classList.add('hidden');
+          if (!p) return;
+          confirmBox(`Mời ${p.name} rời bàn?`, 'Người này sẽ phải xin duyệt lại nếu muốn vào bàn.', 'Mời rời bàn', () => onlineSend('kick', { targetIdx: p.remoteIdx }));
+        });
         document.querySelectorAll('.throw-item-btn').forEach(b => {
           b.addEventListener('click', () => launchThrowItem(b.getAttribute('data-throw')));
         });
-        if (window.innerWidth < 640 || window.innerHeight < 560) {
-          document.getElementById('chatBodyWrap').classList.add('hidden'); // điện thoại: chat thu gọn, bấm để mở
-        }
-        syncChatCollapsed();
+        updateChatMode();
         let resizeT = 0;
         window.addEventListener('resize', () => {
           clearTimeout(resizeT);
-          resizeT = setTimeout(() => { if (state.screen === 'game') renderAll(state.onlineMode ? state.online.trickWinnerLocal : null); scheduleFit(); }, 120);
+          resizeT = setTimeout(() => { updateChatMode(); applyUiScale(); if (state.screen === 'game') renderAll(state.onlineMode ? state.online.trickWinnerLocal : null); scheduleFit(); }, 120);
         });
         window.addEventListener('orientationchange', () => setTimeout(scheduleFit, 300));
         document.addEventListener('click', () => scheduleFit(), true);
@@ -4560,6 +4929,8 @@
         };
         bindMenu('mBtnShareRoom', 'btnShareRoom');
         bindMenu('mBtnHostApprove', 'btnHostApprove');
+        bindMenu('mBtnRoomConfig', 'btnRoomConfig');
+        document.getElementById('btnRoomConfig').addEventListener('click', () => openRoomConfig('room'));
         bindMenu('mBtnVoteSeat', 'btnVoteSeat');
         bindMenu('mBtnDisconnectSim', 'btnDisconnectSim');
         bindMenu('mBtnProfile', 'btnProfile');

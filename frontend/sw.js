@@ -1,7 +1,7 @@
 // Service Worker: lưu sẵn tài nguyên trên máy người chơi để mở game nhanh & mượt
 // - Ảnh quân bài, logo, ảnh Kết, font, thư viện CDN: cache-first (tải 1 lần, dùng mãi)
 // - index.html / config.js / ws-client.js: network-first (luôn lấy bản mới nhất, rớt mạng thì dùng bản đã lưu)
-const VERSION = 'tamcuc-v2.0.0';
+const VERSION = 'tamcuc-v2.1.0';
 const ASSET_CACHE = VERSION + '-assets';
 const PAGE_CACHE = VERSION + '-pages';
 

@@ -110,7 +110,7 @@ window.TamCucOnlineClient = class TamCucOnlineClient {
     ws.onclose = (ev) => {
       this.stopPing();
       if (this.manualClose) return;
-      if (ev && (ev.code === 4000 || ev.code === 4001)) {
+      if (ev && [4000, 4001, 4003, 4004].includes(ev.code)) {
         // 4000: phiên đã mở ở tab khác • 4001: đã rời bàn
         this.status('reconnecting');
         this.handlers.onKicked?.(ev.code);

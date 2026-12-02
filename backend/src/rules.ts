@@ -43,26 +43,54 @@ export const DEFAULT_RULES: RoomRules = {
   vay: true, epKet: true, soQuanTu: true, den: true, anTrang: true
 };
 
+/** Bộ 3 giá trị theo số người: [Tay 2, Tay 3, Tay 4] */
+export type ByPlayers = [number, number, number];
+
+export type KetKey = 'totDen' | 'doiKhac' | 'boBa' | 'tuDen' | 'tuDo' | 'nguDen' | 'nguDo' | 'trangDen' | 'trangDo' | 'lon';
+export const KET_KEYS: KetKey[] = ['totDen', 'doiKhac', 'boBa', 'tuDen', 'tuDo', 'nguDen', 'nguDo', 'trangDen', 'trangDo', 'lon'];
+
 export interface AdminScoringConfig {
-  tradTotDen: number; tradDoiKhac: number; tradBoBa: number;
-  tradTuDen: number; tradTuDo: number; tradNguDen: number; tradNguDo: number;
-  tradLon24: number; tradLon3: number;
-  modTotDen: number; modDoiKhac: number; modBoBa: number;
-  modTuTu: number; modNguDen: number; modNguDo: number;
-  modLon24: number; modLon3: number; modDeMult: number;
-  // Ăn trắng đặc biệt: số lá mỗi nhà phải trả
-  trangDen3: number; trangDen4: number; trangDo3: number; trangDo4: number;
+  version: 3;
+  /** Truyền thống: điểm Kết k theo Tay 2 / Tay 3 / Tay 4 */
+  trad: Record<KetKey, ByPlayers>;
+  /** Hiện đại: điểm thưởng mỗi nhà (dùng chung cho mọi số người) */
+  mod: Record<KetKey, number>;
 }
 
 export const DEFAULT_ADMIN_CFG: AdminScoringConfig = {
-  tradTotDen: 8, tradDoiKhac: 4, tradBoBa: 6,
-  tradTuDen: 8, tradTuDo: 6, tradNguDen: 10, tradNguDo: 8,
-  tradLon24: 8, tradLon3: 9,
-  modTotDen: 4, modDoiKhac: 2, modBoBa: 3,
-  modTuTu: 4, modNguDen: 5, modNguDo: 4,
-  modLon24: 4, modLon3: 5, modDeMult: 3,
-  trangDen3: 6, trangDen4: 4, trangDo3: 4, trangDo4: 3
+  version: 3,
+  trad: {
+    totDen: [12, 8, 8],
+    doiKhac: [10, 5, 4],
+    boBa: [12, 6, 6],
+    tuDen: [16, 10, 10],
+    tuDo: [12, 8, 8],
+    nguDen: [16, 10, 10],
+    nguDo: [12, 8, 8],
+    trangDen: [16, 8, 8],
+    trangDo: [12, 6, 6],
+    lon: [12, 9, 8]
+  },
+  mod: { totDen: 4, doiKhac: 2, boBa: 3, tuDen: 5, tuDo: 4, nguDen: 5, nguDo: 4, trangDen: 4, trangDo: 3, lon: 4 }
 };
+
+const clampPts = (v: unknown, def: number) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.max(0, Math.min(99, n)) : def;
+};
+
+/** Chuẩn hoá cấu hình điểm (bỏ cấu hình cũ dạng phẳng, giữ giá trị hợp lệ) */
+export function normalizeAdminCfg(input: unknown): AdminScoringConfig {
+  const src = (input && typeof input === 'object' && (input as { version?: number }).version === 3) ? input as AdminScoringConfig : null;
+  const out: AdminScoringConfig = JSON.parse(JSON.stringify(DEFAULT_ADMIN_CFG));
+  if (!src) return out;
+  for (const k of KET_KEYS) {
+    const t = src.trad?.[k];
+    if (Array.isArray(t)) out.trad[k] = [0, 1, 2].map(i => clampPts(t[i], out.trad[k][i])) as ByPlayers;
+    if (src.mod && k in src.mod) out.mod[k] = clampPts(src.mod[k], out.mod[k]);
+  }
+  return out;
+}
 
 /** Mức Bình (trung bình) mỗi nhà để tính ván thường: Tay 2 = 8 lá, Tay 3 = 3 lá, Tay 4 = 2 lá */
 export const BINH: Record<number, number> = { 2: 8, 3: 3, 4: 2 };
@@ -224,6 +252,31 @@ export function findSpecial(hand: Card[], playerCount: number, tuTuTrinh: boolea
   return null;
 }
 
+/**
+ * Kiểm tra bộ người chơi tự chọn để Trình làng: phải là Tứ tử / Ngũ tử cùng màu.
+ * - Ngũ tử: luôn được trình & cướp cái.
+ * - Bàn 3 người: Tứ tử Đen (đủ 4 Tốt Đen) luôn được trình & cướp cái.
+ * - Tứ tử khác: cần bật "Tứ tử trình làng", không cướp cái (kể cả khi tách 4 lá từ Ngũ tử).
+ */
+export function validateSpecialSelection(cards: Card[], playerCount: number, tuTuTrinh: boolean): { combo: Combo; steals: boolean } | null {
+  const combo = classifyCombo(cards, playerCount, false);
+  if (!combo || (combo.type !== 'quad' && combo.type !== 'quint')) return null;
+  if (combo.type === 'quint') return { combo, steals: true };
+  if (playerCount === 3 && combo.color === 'black') return { combo, steals: true };
+  if (!tuTuTrinh) return null;
+  return { combo, steals: false };
+}
+
+/** Trên tay có ít nhất 1 bộ được phép Trình làng không */
+export function hasAnySpecial(hand: Card[], playerCount: number, tuTuTrinh: boolean): boolean {
+  for (const color of ['red', 'black'] as CardColor[]) {
+    const tots = hand.filter(c => c.rank === 1 && c.color === color).length;
+    if (tots >= 5) return true;
+    if (tots >= 4 && (tuTuTrinh || (playerCount === 3 && color === 'black'))) return true;
+  }
+  return false;
+}
+
 export function comboStealsDealer(combo: Combo | null, playerCount: number): boolean {
   if (!combo) return false;
   if (combo.type === 'quint') return true;
@@ -291,27 +344,111 @@ export function pickWeakestCards(hand: Card[], count: number): Card[] {
   return hand.slice().sort((a, b) => a.strength - b.strength).slice(0, count);
 }
 
+export function ketKeyOf(combo: Combo): KetKey | null {
+  if (combo.type === 'ketlon') return 'lon';
+  if (combo.type === 'pair') return (combo.rank === 1 && combo.color === 'black') ? 'totDen' : 'doiKhac';
+  if (combo.type === 'triple') return 'boBa';
+  if (combo.type === 'quad') return combo.color === 'black' ? 'tuDen' : 'tuDo';
+  if (combo.type === 'quint') return combo.color === 'black' ? 'nguDen' : 'nguDo';
+  return null;
+}
+
+const pIdx = (n: number) => Math.max(0, Math.min(2, n - 2));
+
 export function getTraditionalKetPoints(combo: Combo, playerCount: number, c: AdminScoringConfig): number {
-  if (combo.type === 'ketlon') return playerCount === 3 ? c.tradLon3 : c.tradLon24;
-  if (combo.type === 'pair') return (combo.rank === 1 && combo.color === 'black') ? c.tradTotDen : c.tradDoiKhac;
-  if (combo.type === 'triple') return c.tradBoBa;
-  if (combo.type === 'quad') return combo.color === 'black' ? c.tradTuDen : c.tradTuDo;
-  if (combo.type === 'quint') return combo.color === 'black' ? c.tradNguDen : c.tradNguDo;
-  return 0;
+  const k = ketKeyOf(combo);
+  return k ? c.trad[k][pIdx(playerCount)] : 0;
 }
 
 export function getModernKetBonus(combo: Combo, playerCount: number, c: AdminScoringConfig): number {
-  if (combo.type === 'ketlon') return playerCount === 3 ? c.modLon3 : c.modLon24;
-  if (combo.type === 'pair') return (combo.rank === 1 && combo.color === 'black') ? c.modTotDen : c.modDoiKhac;
-  if (combo.type === 'triple') return c.modBoBa;
-  if (combo.type === 'quad') return c.modTuTu;
-  if (combo.type === 'quint') return combo.color === 'black' ? c.modNguDen : c.modNguDo;
-  return 0;
+  const k = ketKeyOf(combo);
+  return k ? c.mod[k] : 0;
 }
 
-/** Số lá mỗi nhà phải trả khi có người Ăn trắng (không áp dụng bàn 2 người) */
-export function getTrangPerHouse(color: CardColor, playerCount: number, c: AdminScoringConfig): number {
-  if (playerCount === 3) return color === 'black' ? c.trangDen3 : c.trangDo3;
-  if (playerCount === 4) return color === 'black' ? c.trangDen4 : c.trangDo4;
-  return 0;
+export interface ScoreInput {
+  n: number;
+  won: number[];                 // số quân ăn của từng nhà
+  names: string[];
+  mode: 'traditional' | 'modern';
+  cfg: AdminScoringConfig;
+  ket: { winnerIdx: number; combo: Combo; payerIdx: number | null; payerKind: 'de' | 'den' | null; isOverridden: boolean } | null;
+  trang: { playerIdx: number; color: CardColor } | null;
 }
+
+export interface ScoreResult { scores: number[]; notes: string[]; summary: string; }
+
+/**
+ * Tính điểm 1 ván — luôn zero-sum (tổng cả bàn = 0).
+ * Truyền thống: mỗi nhà thua trả (k − số quân ăn) cho nhà thắng → S_thắng = (n−1)k + a − T = (n−1)(k−x) + (a−x).
+ * Đè Tốt Đỏ / Đền: nhà bị phạt trả thay cả bàn phần Kết (n−1)(k−x); các nhà khác chỉ tính được/thiếu so với Bình.
+ * Hiện đại: (quân ăn − Bình) ± điểm thưởng; nhà bị phạt trả thay (n−1)×thưởng.
+ */
+export function computeRoundScores(inp: ScoreInput): ScoreResult {
+  const { n, won, names, mode, cfg, ket, trang } = inp;
+  const x = BINH[n] ?? 2;
+  const scores = won.map(c => c - x);
+  const notes = won.map(c => `Ăn ${c} • Bình ${x}`);
+  let summary = '';
+
+  if (trang) {
+    const w = trang.playerIdx;
+    const key: KetKey = trang.color === 'black' ? 'trangDen' : 'trangDo';
+    const colorName = trang.color === 'black' ? 'Toàn Đen' : 'Toàn Đỏ';
+    if (mode === 'traditional') {
+      const k = cfg.trad[key][pIdx(n)];
+      for (let i = 0; i < n; i++) { scores[i] = i === w ? (n - 1) * k : -k; notes[i] = i === w ? `Ăn trắng ${colorName} (+${(n - 1) * k})` : `Trả ăn trắng (-${k})`; }
+      summary = `${names[w]} ĂN TRẮNG ${colorName.toUpperCase()} (${k}đ/nhà)`;
+    } else {
+      const b = cfg.mod[key];
+      for (let i = 0; i < n; i++) { scores[i] = i === w ? (n - 1) * (x + b) : -(x + b); notes[i] = i === w ? `Ăn trắng: Bình +${(n - 1) * x}, thưởng +${(n - 1) * b}` : `Trả ăn trắng (-${x + b})`; }
+      summary = `${names[w]} ĂN TRẮNG ${colorName.toUpperCase()} (+${b}đ/nhà)`;
+    }
+    return { scores, notes, summary };
+  }
+
+  if (!ket) return { scores, notes, summary: '' };
+
+  const w = ket.winnerIdx;
+  const label = ket.combo.label;
+  if (mode === 'traditional') {
+    const k = getTraditionalKetPoints(ket.combo, n, cfg);
+    if (ket.payerIdx === null) {
+      let gain = 0;
+      for (let i = 0; i < n; i++) {
+        if (i === w) continue;
+        const pay = k - won[i];
+        scores[i] = -pay;
+        notes[i] = pay >= 0 ? `Thua Kết: ${k} − ${won[i]} = −${pay}` : `Ăn dư Kết (+${-pay})`;
+        gain += pay;
+      }
+      scores[w] = gain;
+      notes[w] = `Thắng ${label} (k=${k}, +${gain})`;
+      summary = `${names[w]} ${ket.isOverridden ? 'Đè' : 'Kết'} ${label} (${k}đ)`;
+    } else {
+      const P = ket.payerIdx;
+      const bonus = Math.max(0, (n - 1) * (k - x));
+      scores[w] += bonus;
+      scores[P] -= bonus;
+      notes[w] = `Thắng ${label}: Bình ${won[w] - x >= 0 ? '+' : ''}${won[w] - x}, Kết +${bonus}`;
+      notes[P] = `${ket.payerKind === 'de' ? 'Bị đè, đền' : 'Bị ĐỀN, trả'} Kết cả bàn −${bonus} • Bình ${won[P] - x >= 0 ? '+' : ''}${won[P] - x}`;
+      for (let i = 0; i < n; i++) if (i !== w && i !== P) notes[i] = `Được đền Kết • Bình ${won[i] - x >= 0 ? '+' : ''}${won[i] - x}`;
+      summary = ket.payerKind === 'de'
+        ? `${names[w]} Đè ${label} — ${names[P]} đền cả bàn (${bonus}đ)`
+        : `${names[w]} Kết ${label} — ${names[P]} bị ĐỀN (${bonus}đ)`;
+    }
+  } else {
+    const b = getModernKetBonus(ket.combo, n, cfg);
+    const total = b * (n - 1);
+    scores[w] += total; notes[w] += ` • Kết +${total}`;
+    if (ket.payerIdx === null) {
+      for (let i = 0; i < n; i++) if (i !== w) { scores[i] -= b; notes[i] += ` • Kết −${b}`; }
+      summary = `${names[w]} ${ket.isOverridden ? 'Đè' : 'Kết'} ${label} (+${b}đ/nhà)`;
+    } else {
+      const P = ket.payerIdx;
+      scores[P] -= total; notes[P] += ` • ${ket.payerKind === 'de' ? 'Bị đè' : 'Bị ĐỀN'} −${total}`;
+      summary = `${names[w]} ${ket.payerKind === 'de' ? 'Đè' : 'Kết'} ${label} — ${names[P]} ${ket.payerKind === 'de' ? 'đền' : 'bị ĐỀN'} ${total}đ`;
+    }
+  }
+  return { scores, notes, summary };
+}
+
