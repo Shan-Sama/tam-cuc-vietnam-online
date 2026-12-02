@@ -12,9 +12,10 @@ import {
 const OPEN_DELAY_MS = 2000;        // Người cuối úp xong → chờ 2s rồi lật bài Cái
 const TRICK_VIEW_MS = 3000;        // Giữ bài trên chiếu 3s cho cả bàn xem rồi mới thu quân
 const FINAL_SINGLE_OPEN_MS = 1500; // Sau Vẩy Đôi: hạ úp lá cuối rồi ngửa
-const LEAD_TIMEOUT_MS = 60000;     // Cái treo máy quá lâu → tự đánh hộ
-const ACT_TIMEOUT_MS = 35000;      // Úp / Bỏ bài quá lâu → tự đánh hộ
-const REVEAL_TIMEOUT_MS = 20000;   // Ngửa / Chui quá lâu → tự quyết hộ
+// Mọi thao tác đều có thời gian mặc định — hết giờ máy tự quyết để bàn không bao giờ đứng
+const LEAD_TIMEOUT_MS = 30000;     // Nhà Cái gọi bài
+const ACT_TIMEOUT_MS = 20000;      // Úp bài / Bỏ bài khi Trình làng / Chọn bài Vẩy (đè hoặc bỏ)
+const REVEAL_TIMEOUT_MS = 15000;   // Từ lúc Cái mở quân: 15s cho cả làng Ngửa / Chui
 const OFFLINE_ACT_MS = 4000;       // Người mất kết nối → đánh hộ sau 4s để bàn không bị treo
 const SUMMARY_VIEW_MS = 10000;     // Xem bảng tổng kết ván cũ 10s
 const AUTO_DEAL_MS = 60000;        // Sau đó đếm lùi 60s → tự chia bài, tránh treo bàn
@@ -1329,6 +1330,7 @@ export class TamCucRoom extends DurableObject {
         trashCount: r.trashCount,
         actors: r.actors,
         deadline: r.hardDeadline,
+        phaseStartedAt: r.phaseStartedAt,
         needAction: myIdx !== -1 && r.actors.includes(myIdx),
         can: {
           special: myIdx !== -1 && this.canDeclareSpecial(myIdx),

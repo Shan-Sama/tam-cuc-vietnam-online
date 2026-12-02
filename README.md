@@ -39,9 +39,21 @@ git commit -m "Mo ta thay doi"
 git push
 ```
 
-Kiểm tra server: mở `<WORKER_URL>/api/health` → thấy `"version":"2.1.0"` là đã chạy bản mới.
+Kiểm tra server: mở `<WORKER_URL>/api/health` → thấy `"version":"2.3.0"` là đã chạy bản mới.
 
 ## Nhật ký phiên bản
+
+**v2.3.0**
+- Mọi thao tác đều có thời gian mặc định, hết giờ máy tự quyết (Online do server, chơi với Bot do máy mình): Nhà Cái gọi bài 30s • Úp bài 20s • Ngửa/Chui 15s tính từ lúc Cái mở quân • Bỏ bài khi Trình làng 20s • Đè/Bỏ đôi khi Vẩy 20s.
+- Thanh thời gian chạy ở mép trên bàn (xanh → vàng → đỏ) kèm nhãn thao tác + số giây, cả làng cùng thấy; hết ván cũng có thanh đếm 60s tự chia.
+- Bài trên tay: mỗi lá chỉ được che tối đa 1/5 lá bên dưới (cả xòe quạt và dàn hàng ngang); không đủ chỗ thì tự thu nhỏ bài.
+
+**v2.2.0 (chỉ frontend)**
+- Chọn bài lúc nào cũng được (kể cả khi Cái đang gọi); nút đánh chỉ sáng khi tới lượt.
+- Kéo-thả tự xếp bài: kéo qua khe nào khe đó mở ra, thả là lá bài nhảy vào; thứ tự lưu trên máy người chơi. Nút "↺ XẾP TỰ ĐỘNG" xếp lại theo độ mạnh.
+- Điện thoại dọc xòe 1 hàng (nghiêng nhiều hơn, đẩy quạt lên cao); quạt bài luôn nằm trên cùng.
+- Ô chat thu nhỏ luôn hiện 2–3 tin mới nhất trên điện thoại/iPad; bong bóng thoại bật lên ở avatar người đang chơi vừa nhắn.
+- Nút xem lại bảng tổng kết thu gọn thành icon 📊 trên thanh top.
 
 **v2.1.0**
 - Công thức điểm zero-sum chuẩn: Truyền thống mỗi nhà thua trả (k − quân ăn), nhà thắng nhận (n−1)k + a − T. Đè Tốt Đỏ / Đền Hàng Đỏ: nhà bị phạt trả thay cả bàn phần Kết (n−1)(k − Bình), các nhà khác chỉ tính được/thiếu so với Bình.

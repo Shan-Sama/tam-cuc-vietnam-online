@@ -312,7 +312,7 @@
       height: 212px;
       margin-top: -66px;
       pointer-events: none;
-      z-index: 20;
+      z-index: 46; /* Bài đang xòe luôn nằm trên cùng (trên quân đã ăn, chat ghim...) */
       flex-shrink: 0;
     }
     @media (min-width: 640px) {
@@ -439,10 +439,21 @@
     .fan-cards-layer .tc-vn-name { font-size: max(7px, calc(var(--fw) * 0.135)); top: calc(var(--fw) * 0.03); left: calc(var(--fw) * 0.045); }
     .fan-cards-layer .tc-han-big { font-size: calc(var(--fw) * 0.5); margin-top: calc(var(--fw) * 0.06); }
     .fan-cards-layer .tc-rosette svg { width: calc(var(--fw) * 0.7); height: calc(var(--fw) * 0.7); }
-    .fan-cards-layer.no-trans .tc-card { transition: none !important; }
+    .fan-cards-layer.no-trans .tc-card, .hand-row-flat.no-trans .tc-card { transition: none !important; }
+    .hand-row-flat { --flw: 68px; }
+    .hand-row-flat .tc-card { width: var(--flw); height: calc(var(--flw) * 2.735); padding: calc(var(--flw) * 0.042); }
+    .hand-row-flat .tc-top-zone { height: calc(var(--flw) * 0.77); }
+    .hand-row-flat .tc-vn-name { font-size: max(7px, calc(var(--flw) * 0.135)); }
+    .hand-row-flat .tc-han-big { font-size: calc(var(--flw) * 0.5); }
+    .hand-row-flat .tc-rosette svg { width: calc(var(--flw) * 0.7); height: calc(var(--flw) * 0.7); }
+    /* Kéo-thả xếp bài: khe mở ra khi kéo qua, thả là lá bài nhảy vào khe */
+    .fan-cards-layer .tc-card, .hand-row-flat .tc-card { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    .tc-card img { -webkit-user-drag: none; user-drag: none; pointer-events: none; }
+    .fan-cards-layer .tc-card { transition: transform .18s cubic-bezier(.2,.8,.2,1), translate .18s cubic-bezier(.2,.8,.2,1), box-shadow .16s ease, border-color .16s ease !important; }
+    .hand-row-flat .tc-card { transition: transform .18s ease, translate .18s cubic-bezier(.2,.8,.2,1), margin .18s ease; }
+    .tc-card.dragging { transition: none !important; z-index: 999 !important; scale: 1.08; filter: drop-shadow(0 14px 18px rgba(0,0,0,.55)); cursor: grabbing !important; }
 
     /* Bài trên tay: chọn bài chỉ trượt nhẹ lên, không dựng lại DOM (không xòe lại) */
-    .fan-cards-layer .tc-card { transition: transform 0.16s cubic-bezier(.2,.8,.2,1), box-shadow .16s ease, border-color .16s ease; }
     @keyframes fanDealIn {
       0% { opacity: 0; translate: 0 -40px; scale: .85; }
       100% { opacity: 1; translate: 0 0; scale: 1; }
@@ -455,6 +466,17 @@
     body.chat-float #tableChatBox #chatMessages { height: 150px !important; }
     body.chat-float #bottomPlayedArea { padding-right: 0 !important; align-items: center !important; }
     body:not(.chat-float) #btnChatHdr { display: none !important; }
+    body.chat-float #chatPeek:not(.empty) { display: block; }
+    /* Ô chat thu nhỏ: góc trái-dưới bàn, ngay trên phần quạt bài đè lên bàn (không che ghế người chơi) */
+    #chatPeek { bottom: calc(var(--fan-overlap, 60px) + 10px); left: 8px; width: min(38%, 220px); max-height: 52px; overflow: hidden; }
+    #chatPeek .peek-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    @media (max-height: 560px) { #chatPeek { width: min(22%, 190px); } }
+    /* Bong bóng thoại ở avatar người vừa nhắn */
+    .chat-bubble { position: fixed; left: 0; top: 0; z-index: 75; max-width: 180px; padding: 5px 9px; border-radius: 12px; background: #fffbeb; color: #052e16; font-size: 11.5px; font-weight: 600; line-height: 1.3;
+      box-shadow: 0 8px 18px rgba(0,0,0,.45); border: 1.5px solid #f59e0b; pointer-events: none; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    .chat-bubble::after { content: ''; position: absolute; left: 50%; translate: -50% 0; border: 7px solid transparent; }
+    .chat-bubble.up::after { top: 100%; border-top-color: #f59e0b; }
+    .chat-bubble.down::after { bottom: 100%; border-bottom-color: #f59e0b; }
 
     /* Chat thu gọn: chỉ còn nút 💬 nhỏ, không che ghế người chơi */
     #tableChatBox.chat-collapsed { width: auto !important; cursor: pointer; }
@@ -571,6 +593,7 @@
           Duyệt <span id="approveCountBadge" class="px-1 rounded-full bg-rose-500 text-white text-[10px]">0</span>
         </button>
         <button id="btnChatHdr" type="button" title="Chat trong bàn" class="hidden relative text-[13px] leading-none px-2 py-1 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-emerald-700">💬<span id="chatHdrDot" class="hidden absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 border border-emerald-950"></span></button>
+        <button id="btnRestoreSummary" type="button" title="Xem lại bảng tổng kết ván" class="hidden pulse-gold text-[13px] leading-none px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-emerald-950 border border-yellow-100 font-bold">📊</button>
         <button id="btnScoreboard" type="button" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-emerald-900 hover:bg-emerald-800 border border-amber-400/35 text-amber-200 font-bold whitespace-nowrap">Điểm</button>
 
         <!-- Nhóm Tài khoản & Hỗ trợ (hiện trên màn hình >= md) -->
@@ -637,9 +660,6 @@
     </div>
   </div>
 
-  <button id="btnRestoreSummary" type="button" class="hidden fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-emerald-950 font-extrabold text-xs sm:text-sm shadow-2xl border-2 border-yellow-100">
-    📊 Hiện lại Bảng Tổng Kết
-  </button>
 
   <!-- MAIN CONTAINER -->
   <main class="flex-1 w-full mx-auto px-1.5 sm:px-3 py-1 flex flex-col overflow-hidden min-h-0">
@@ -775,12 +795,20 @@
       <!-- 4-EDGE TABLE ARENA -->
       <div class="table-surface rounded-2xl p-2 sm:p-3 flex-1 flex flex-col justify-between gap-1 relative min-h-0 overflow-hidden">
         <!-- GÓC TRÊN-TRÁI: THÔNG TIN BÀN CHƠI -->
+        <!-- Thanh thời gian chạy ở mép trên bàn: cả làng cùng thấy thời gian còn lại của thao tác hiện tại -->
+        <div id="turnTimerBar" class="hidden absolute top-0 left-3 right-3 h-[5px] z-[26] rounded-b-full bg-black/35 overflow-hidden pointer-events-none">
+          <div id="turnTimerFill" class="h-full rounded-b-full" style="width:100%"></div>
+        </div>
+        <div id="turnTimerLabel" class="hidden absolute top-[6px] left-1/2 -translate-x-1/2 z-[26] px-2 py-[1px] rounded-full bg-black/45 text-[9.5px] font-bold text-amber-100 pointer-events-none whitespace-nowrap"></div>
         <div id="tableInfoCorner" class="absolute top-2 left-2.5 z-20 px-2.5 py-1.5 rounded-xl bg-emerald-950/80 border border-amber-400/35 backdrop-blur-sm text-[10px] sm:text-[11px] leading-snug pointer-events-none shadow">
           <div class="font-extrabold text-amber-300" id="cornerRoomCode">Bàn: TC-0000</div>
           <div class="text-emerald-200" id="cornerRoundInfo">Ván: 1/5 • 4 người</div>
           <div class="text-amber-100/90" id="cornerStakeInfo">Truyền thống • Tốt đen 8đ</div>
           <div id="waitingChips" class="hidden mt-1 flex flex-col gap-0.5 opacity-70"></div>
         </div>
+
+        <!-- Ô chat thu nhỏ (điện thoại / iPad): luôn thấy vài tin mới nhất, chạm để mở chat -->
+        <div id="chatPeek" class="hidden empty absolute z-[25] rounded-xl bg-emerald-950/70 border border-emerald-600/40 backdrop-blur-sm px-2 py-1 text-[10px] leading-snug cursor-pointer"></div>
 
         <!-- Khán giả / chờ duyệt -->
         <div id="spectatorBanner" class="hidden absolute top-2 left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 rounded-full bg-sky-950/90 border border-sky-400/50 text-sky-100 text-[11px] font-bold shadow-lg whitespace-nowrap pointer-events-none"></div>
@@ -1912,6 +1940,40 @@
           : `<div><strong class="text-emerald-300">${escapeHtml(m.sender)}:</strong> <span class="text-slate-100">${escapeHtml(m.text)}</span></div>`
         ).join('');
         box.scrollTop = box.scrollHeight;
+        renderChatPeek();
+      }
+
+      function renderChatPeek() {
+        const peek = document.getElementById('chatPeek');
+        if (!peek) return;
+        const last = chatList.slice(-3);
+        peek.classList.toggle('empty', last.length === 0);
+        peek.innerHTML = last.map(m => m.isSystem
+          ? `<div class="peek-line text-amber-300/90">★ ${escapeHtml(m.text)}</div>`
+          : `<div class="peek-line"><strong class="text-emerald-300">${escapeHtml(baseNameOf(m.sender))}:</strong> <span class="text-slate-100">${escapeHtml(m.text)}</span></div>`).join('');
+      }
+
+      // Bong bóng thoại bật lên ở avatar người chơi vừa nhắn rồi tự ẩn
+      function showChatBubble(localId, text) {
+        const c = getSeatCenter(localId);
+        if (!c.el) return;
+        const r = c.el.getBoundingClientRect();
+        const b = document.createElement('div');
+        b.className = 'chat-bubble';
+        b.textContent = text;
+        document.body.appendChild(b);
+        const bw = b.offsetWidth, bh = b.offsetHeight;
+        const below = r.top - bh - 12 < 50; // sát mép trên → hiện bên dưới avatar
+        b.classList.add(below ? 'down' : 'up');
+        const x = Math.max(6, Math.min(window.innerWidth - bw - 6, r.left + r.width / 2 - bw / 2));
+        const y = below ? r.bottom + 10 : r.top - bh - 10;
+        b.animate([
+          { transform: `translate(${x}px, ${y + (below ? -6 : 6)}px) scale(.6)`, opacity: 0 },
+          { transform: `translate(${x}px, ${y}px) scale(1.05)`, opacity: 1, offset: 0.06 },
+          { transform: `translate(${x}px, ${y}px) scale(1)`, opacity: 1, offset: 0.1 },
+          { transform: `translate(${x}px, ${y}px) scale(1)`, opacity: 1, offset: 0.88 },
+          { transform: `translate(${x}px, ${y - 8}px) scale(.95)`, opacity: 0 }
+        ], { duration: 4200, easing: 'ease-out', fill: 'forwards' }).onfinish = () => b.remove();
       }
 
       function pushChatMessage(sender, text, isSystem = false) {
@@ -2283,6 +2345,8 @@
         state.online.actors = msg.actors || [];
         state.online.actorsLocal = (msg.actors || []).map(L);
         state.online.deadline = msg.deadline || 0;
+        state.online.phaseStartedAt = msg.phaseStartedAt || 0;
+        state.online.rawPhase = msg.phase;
         state.online.opening = msg.phase === 'opening';
         state.online.roundEvent = msg.roundEvent || '';
         state.online.matchOver = Boolean(msg.matchOver);
@@ -2307,11 +2371,6 @@
           const rp = msg.players[rIdx];
           if (!rp) continue;
           let hand = offset === 0 && youIdx >= 0 ? (msg.myHand || []) : new Array(rp.handCount).fill(null).map((_, k) => ({ id: 'hidden_' + k }));
-          if (offset === 0 && state.manualSortMode && prevMyHand.length) {
-            // Giữ nguyên thứ tự xếp tay của người chơi
-            const order = new Map(prevMyHand.map((c, i) => [c.id, i]));
-            hand = hand.slice().sort((a, b) => (order.has(a.id) ? order.get(a.id) : 999) - (order.has(b.id) ? order.get(b.id) : 999));
-          }
           rotated.push({
             id: offset,
             remoteIdx: rp.seatIndex,
@@ -2369,10 +2428,19 @@
           const lastTs = chatList.length ? chatList[chatList.length - 1].ts : 0;
           const newLast = msg.chat.length ? msg.chat[msg.chat.length - 1].ts : 0;
           if (newLast !== lastTs || chatList.length !== msg.chat.length) {
+            const seenTs = state.online.lastChatTs || 0;
             chatList.length = 0;
             msg.chat.forEach(c => chatList.push(c));
             renderChat();
+            if (!firstSync) {
+              // Người đang ngồi bàn nhắn → bong bóng ở avatar; khán giả / phòng chờ chỉ hiện trong ô chat
+              msg.chat.filter(c => !c.isSystem && c.ts > seenTs).slice(-3).forEach(c => {
+                const li = state.players.findIndex(p => p.name === c.sender);
+                if (li !== -1 && !(li === 0 && state.online.viewer !== 'player')) setTimeout(() => showChatBubble(li, c.text), 30);
+              });
+            }
           }
+          state.online.lastChatTs = newLast;
         }
 
         state.online.autoDealAt = msg.autoDealAt || 0;
@@ -2480,7 +2548,7 @@
 
       // Vòng đếm lùi nhỏ cho lượt online (chỉ vẽ lại dòng gợi ý)
       setInterval(() => {
-        if (state.onlineMode && state.screen === 'game' && state.online.deadline && state.phase !== 'roundEnd') renderCenterInfo(state.online.trickWinnerLocal);
+        if (state.screen === 'game' && state.phase !== 'roundEnd' && getTurnTimer()) renderCenterInfo(state.onlineMode ? state.online.trickWinnerLocal : null);
       }, 1000);
 
       // ============================================================
@@ -2624,6 +2692,61 @@
           beginTrick();
         }, 2300);
       }
+
+      // ============================================================
+      // THỜI GIAN MẶC ĐỊNH CHO MỌI THAO TÁC + THANH CHẠY MÉP TRÊN BÀN
+      // ============================================================
+      const LOCAL_TIMEOUTS = { lead: 30000, follow: 20000, reveal_choice: 15000, special_discard: 20000, vay_counter: 20000 };
+      const TIMER_LABELS = { lead: 'Nhà Cái gọi bài', follow: 'Úp bài', reveal_choice: 'Ngửa / Chui', special_discard: 'Chọn bài bỏ (Trình làng)', vay_counter: 'Đè / Bỏ đôi (Vẩy)', roundEnd: 'Tự chia ván mới' };
+      // Trả về { frac, secs, label } của thao tác đang chờ, hoặc null
+      function getTurnTimer() {
+        const now = Date.now();
+        if (state.screen !== 'game') return null;
+        if (state.onlineMode) {
+          const o = state.online;
+          if (o.rawPhase === 'roundEnd' && o.autoDealAt && !o.matchOver) {
+            const remain = o.autoDealAt - (now + o.clockSkew);
+            if (remain > 60000 || remain <= 0) return null;
+            return { frac: remain / 60000, secs: Math.ceil(remain / 1000), label: TIMER_LABELS.roundEnd };
+          }
+          if (!o.deadline || !o.phaseStartedAt || !(o.actors || []).length || !TIMER_LABELS[o.rawPhase]) return null;
+          const total = Math.max(1, o.deadline - o.phaseStartedAt);
+          const remain = Math.max(0, o.deadline - (now + o.clockSkew));
+          return { frac: Math.min(1, remain / total), secs: Math.ceil(remain / 1000), label: TIMER_LABELS[o.rawPhase] };
+        }
+        if (state.phase === 'roundEnd' && state.localDeal && state.localDeal.autoDealAt && !state.localDeal.paused) {
+          const remain = state.localDeal.autoDealAt - now;
+          if (remain > 60000 || remain <= 0) return null;
+          return { frac: remain / 60000, secs: Math.ceil(remain / 1000), label: TIMER_LABELS.roundEnd };
+        }
+        const la = state.localAct;
+        if (!la || !la.deadline || la.key !== localActKey()) return null;
+        const remain = Math.max(0, la.deadline - now);
+        return { frac: remain / (la.deadline - la.start), secs: Math.ceil(remain / 1000), label: TIMER_LABELS[state.phase] || '' };
+      }
+      // Bot-mode: chỉ hẹn giờ khi đang chờ chính mình thao tác
+      function localActKey() {
+        if (state.onlineMode || !LOCAL_TIMEOUTS[state.phase] || state.turnIdx !== 0) return '';
+        const h = state.players[0];
+        return `${state.roundNumber}|${state.trickNumber}|${state.phase}|${h ? h.hand.length : 0}|${(state.revealQueue || []).length}`;
+      }
+      function paintTurnTimer() {
+        const bar = document.getElementById('turnTimerBar');
+        const label = document.getElementById('turnTimerLabel');
+        const t = getTurnTimer();
+        bar.classList.toggle('hidden', !t);
+        label.classList.toggle('hidden', !t);
+        if (t) {
+          const fill = document.getElementById('turnTimerFill');
+          fill.style.width = (t.frac * 100).toFixed(2) + '%';
+          fill.style.background = t.frac > 0.5 ? 'linear-gradient(90deg,#34d399,#a3e635)' : t.frac > 0.25 ? 'linear-gradient(90deg,#fbbf24,#f59e0b)' : 'linear-gradient(90deg,#f87171,#ef4444)';
+          const txt = `⏱ ${t.label} • ${t.secs}s`;
+          if (label.textContent !== txt) label.textContent = txt;
+          label.classList.toggle('text-rose-200', t.frac <= 0.25);
+        }
+        requestAnimationFrame(paintTurnTimer);
+      }
+      requestAnimationFrame(paintTurnTimer);
 
       // ============================================================
       // NÚT CHIA BÀI DUY NHẤT GIỮA BÀN (+ đếm lùi 60s tự chia, tránh treo bàn)
@@ -3663,7 +3786,8 @@
         const online = state.onlineMode;
         const waitingN = online ? (state.online.actorsLocal || []).length : 0;
         const secsLeft = online && state.online.deadline ? Math.max(0, Math.ceil((state.online.deadline - (Date.now() + state.online.clockSkew)) / 1000)) : 0;
-        const timerTxt = online && state.online.needAction && secsLeft > 0 && secsLeft <= 30 ? ` (${secsLeft}s)` : '';
+        const t = getTurnTimer();
+        const timerTxt = t && t.secs > 0 ? ` (${t.secs}s)` : '';
         const leadName = nameOf(state.leadPlayerIdx);
         if (state.phase === 'preparing') {
           callInfo.textContent = online ? (state.playerCount >= 2 ? (state.isOnlineHost ? 'Chủ bàn bấm CHIA BÀI để bắt đầu' : 'Chờ Chủ bàn chia bài...') : 'Chờ người chơi vào bàn...') : 'Đang chuẩn bị ván mới';
@@ -3708,7 +3832,7 @@
       // ============================================================
       let lastHandSig = '';
       let lastFanGeo = null;
-      function computeFanGeometry(n, maxDrop = 0.62) {
+      function computeFanGeometry(n, maxDrop = 0.62, opts = {}) {
         const stage = document.getElementById('fanContainer');
         let availW = Math.max(260, (stage && stage.clientWidth ? stage.clientWidth : window.innerWidth) - 12);
         // Chat ghim góc phải-dưới trên PC: quạt bài chừa chỗ hai bên để không chui dưới hộp chat
@@ -3718,43 +3842,41 @@
           availW = Math.max(260, availW - 2 * cw);
         }
         const isPhone = window.innerWidth < 640;
-        const wMaxByH = Math.floor((window.innerHeight * (isPhone ? 0.2 : 0.25)) / 2.735);
+        const wMaxByH = Math.floor((window.innerHeight * (isPhone ? (opts.sizeFirst ? 0.17 : 0.2) : 0.25)) / 2.735);
         const Wmax = Math.max(34, Math.min(isPhone ? 60 : 76, wMaxByH));
         const ratio = 2.735;
         let best = null;
         const cnt = Math.max(1, n);
-        for (const f of [1.0, 0.92, 0.85, 0.78]) {
-          for (let W = Wmax; W >= 30; W -= 1) {
+        // Mỗi lá chỉ được che tối đa 1/5 lá bên dưới → phần lộ ≥ 0.8 bề ngang
+        const fList = (opts.fList || [1.0, 0.92, 0.85, 0.8]).filter(f => f >= 0.8);
+        for (const f of fList) {
+          for (let W = Wmax; W >= 22; W -= 1) {
             const H = W * ratio;
             let pick = null;
             for (let R = H * 7; R >= H * 1.12; R -= H * 0.08) {
               const step = Math.atan((f * W) / R);
               const half = ((cnt - 1) * step) / 2;
+              if (opts.maxSpanDeg && (half * 2 * 180) / Math.PI > opts.maxSpanDeg) break; // nghiêng quá → thử cỡ nhỏ hơn
               const width = 2 * (R * Math.sin(half) + (W / 2) * Math.cos(half));
               const drop = R * (1 - Math.cos(half)) + (W / 2) * Math.sin(half);
               if (width <= availW && drop <= H * maxDrop) { pick = { W, H, R, step: (step * 180) / Math.PI, f }; break; }
               if (drop > H * maxDrop) break; // cong quá → thử cỡ bài nhỏ hơn
             }
-            if (pick) { const score = W * (f >= 1 ? 1 : f); if (!best || score > best.score) best = { ...pick, score }; break; }
+            if (pick) { const score = opts.sizeFirst ? W * Math.sqrt(f) : W * (f >= 1 ? 1 : f); if (!best || score > best.score) best = { ...pick, score }; break; }
           }
-          if (best && best.f >= 1 && best.W >= Wmax - 6) break; // đủ đẹp: lộ trọn mép trên với cỡ bài gần tối đa
+          if (!opts.sizeFirst && best && best.f >= 1 && best.W >= Wmax - 6) break; // đủ đẹp: lộ trọn mép trên với cỡ bài gần tối đa
         }
-        if (!best) best = { W: 30, H: 30 * ratio, R: 30 * ratio * 1.5, step: 6, f: 0.7 };
+        if (!best) best = { W: 22, H: 22 * ratio, R: 22 * ratio * 1.5, step: (Math.atan(0.8 * 22 / (22 * ratio * 1.5)) * 180) / Math.PI, f: 0.8 };
         best.lift = Math.round(best.H * 0.13);
         best.bottom = Math.round(best.H * 0.2);
         return best;
       }
-      // Điện thoại dọc nhiều bài (>9 lá): xòe 2 hàng để bài to, dễ chọn mà vẫn lộ đủ mép trên
+      // Điện thoại dọc: luôn xòe 1 hàng; nhiều bài thì nghiêng nhiều hơn (gần nửa vòng tròn) và đẩy quạt lên cao
       function computeHandLayout(n) {
         const isPhonePortrait = window.innerWidth < 640 && window.innerHeight > window.innerWidth;
-        if (isPhonePortrait && n > 9) {
-          const back = Math.ceil(n / 2), front = n - back;
-          const g = computeFanGeometry(back, 0.4);
-          g.rows = [{ count: back, gap: Math.round(g.W * 1.3) }, { count: front, gap: 0 }];
-          g.extraH = g.rows[0].gap;
-          return g;
-        }
-        const g = computeFanGeometry(n);
+        const g = isPhonePortrait && n > 8
+          ? computeFanGeometry(n, 1.35, { fList: [1.0, 0.92, 0.85, 0.8], sizeFirst: true, maxSpanDeg: 140 })
+          : computeFanGeometry(n);
         g.rows = [{ count: n, gap: 0 }];
         g.extraH = 0;
         return g;
@@ -3775,36 +3897,126 @@
         if (stageEl && stageEl.classList.contains('fan-stage')) {
           stageEl.style.height = Math.round(geo.H + geo.bottom + (geo.extraH || 0) + 14) + 'px';
           stageEl.style.marginTop = -Math.round(geo.H * 0.42 + (geo.extraH || 0) * 0.6) + 'px';
+          document.documentElement.style.setProperty('--fan-overlap', Math.round(geo.H * 0.42 + (geo.extraH || 0) * 0.6) + 'px');
         }
         document.documentElement.style.setProperty('--fan-bottom', geo.bottom + 'px');
+      }
+
+      // ============================================================
+      // TỰ XẾP BÀI (kéo-thả) — thứ tự chỉ lưu trên máy người chơi, server không quản lý
+      // ============================================================
+      function handOrderKey() { return `${state.onlineMode ? state.roomCode : 'bot'}:${state.roundNumber}`; }
+      function loadHandOrder() {
+        try {
+          const o = JSON.parse(localStorage.getItem('tamcuc_hand_order') || 'null');
+          return o && o.key === handOrderKey() && Array.isArray(o.ids) ? o.ids : null;
+        } catch (_) { return null; }
+      }
+      function saveHandOrder(ids) {
+        state.handOrder = ids;
+        try {
+          if (ids) localStorage.setItem('tamcuc_hand_order', JSON.stringify({ key: handOrderKey(), ids }));
+          else localStorage.removeItem('tamcuc_hand_order');
+        } catch (_) {}
+      }
+      // Bài hiển thị: theo thứ tự tự xếp nếu có, quân mới chưa có vị trí thì xếp theo độ mạnh ở cuối
+      function orderedHand(cards) {
+        if (state.handOrderKeyLoaded !== handOrderKey()) { state.handOrderKeyLoaded = handOrderKey(); state.handOrder = loadHandOrder(); }
+        const base = sortHand(cards);
+        if (!state.handOrder) return base;
+        const pos = new Map(state.handOrder.map((id, i) => [id, i]));
+        return base.slice().sort((a, b) => (pos.has(a.id) ? pos.get(a.id) : 1000 + base.indexOf(a)) - (pos.has(b.id) ? pos.get(b.id) : 1000 + base.indexOf(b)));
+      }
+
+      let dragState = null;
+      function fanDegForSlot(slot, n) {
+        const g = lastFanGeo || { step: 6 };
+        return -((n - 1) * g.step) / 2 + slot * g.step;
+      }
+      function attachCardPointer(el, id, isFan) {
+        el.addEventListener('dragstart', (e) => e.preventDefault()); // chặn kéo ảnh mặc định của trình duyệt
+        el.addEventListener('contextmenu', (e) => e.preventDefault());
+        el.addEventListener('pointerdown', (e) => {
+          if (e.button !== undefined && e.button > 0) return;
+          const layer = el.parentElement;
+          const els = [...layer.querySelectorAll('.tc-card')];
+          const centers = els.map(c => { const r = c.getBoundingClientRect(); return r.left + r.width / 2; });
+          const fromIdx = els.indexOf(el);
+          const step = els.length > 1 ? (centers[els.length - 1] - centers[0]) / (els.length - 1) : 40;
+          dragState = { id, el, layer, els, centers, fromIdx, target: fromIdx, isFan, step, startX: e.clientX, startY: e.clientY, moved: false };
+          try { el.setPointerCapture(e.pointerId); } catch (_) {}
+        });
+        el.addEventListener('pointermove', (e) => {
+          const d = dragState;
+          if (!d || d.el !== el) return;
+          const dx = e.clientX - d.startX, dy = e.clientY - d.startY;
+          if (!d.moved && Math.hypot(dx, dy) < 9) return;
+          if (!d.moved) { d.moved = true; el.classList.add('dragging'); }
+          el.style.translate = `${dx}px ${dy}px`;
+          // Khe đích: số lá (trừ lá đang kéo) nằm bên trái con trỏ
+          const others = d.centers.filter((_, i) => i !== d.fromIdx);
+          let t = 0;
+          while (t < others.length && others[t] < e.clientX) t++;
+          if (t !== d.target) { d.target = t; layoutDragGap(d); }
+        });
+        const end = (e, cancelled) => {
+          const d = dragState;
+          if (!d || d.el !== el) return;
+          dragState = null;
+          try { el.releasePointerCapture(e.pointerId); } catch (_) {}
+          if (!d.moved) {
+            if (!cancelled) handleHandCardClick(id);
+            if (handRenderPending) { handRenderPending = false; renderHumanArea(); }
+            return;
+          }
+          handRenderPending = false;
+          // Lá bài nhảy vào khe rồi lưu thứ tự mới
+          const n = d.els.length;
+          el.classList.remove('dragging');
+          if (d.isFan) {
+            el.style.translate = '0px 0px';
+            const isSel = state.selectedIds.has(id);
+            el.style.transform = `rotate(${fanDegForSlot(d.target, n)}deg) translateY(${isSel ? -(lastFanGeo ? lastFanGeo.lift : 22) : 0}px)`;
+          } else {
+            el.style.translate = `${(d.target - d.fromIdx) * d.step}px 0px`;
+          }
+          SFX.tap();
+          const ids = d.els.map(c => c.getAttribute('data-card-id'));
+          ids.splice(d.fromIdx, 1);
+          ids.splice(d.target, 0, id);
+          setTimeout(() => {
+            saveHandOrder(ids);
+            lastHandSig = '';
+            renderHumanArea();
+          }, 190);
+        };
+        el.addEventListener('pointerup', (e) => end(e, false));
+        el.addEventListener('pointercancel', (e) => end(e, true));
+      }
+      // Các lá khác dạt ra mở khe cho lá đang kéo
+      function layoutDragGap(d) {
+        const n = d.els.length;
+        let k = 0;
+        d.els.forEach((c, i) => {
+          if (i === d.fromIdx) return;
+          const slot = k < d.target ? k : k + 1;
+          k += 1;
+          if (d.isFan) {
+            const isSel = state.selectedIds.has(c.getAttribute('data-card-id'));
+            c.style.transform = `rotate(${fanDegForSlot(slot, n)}deg) translateY(${isSel ? -(lastFanGeo ? lastFanGeo.lift : 22) : 0}px)`;
+          } else {
+            c.style.translate = `${(slot - i) * d.step}px 0px`;
+          }
+        });
       }
 
       function isHumanActionPhase() {
         return ['lead', 'follow', 'vay_counter', 'special_discard'].includes(state.phase) && state.turnIdx === 0;
       }
 
+      // Chọn bài lúc nào cũng được (kể cả khi Cái đang gọi); nút đánh chỉ sáng khi tới lượt
       function handleHandCardClick(cardId) {
-        const human = state.players[0];
-        if (state.manualSortMode) {
-          SFX.tap();
-          if (!state.swapFirstCardId) {
-            state.swapFirstCardId = cardId;
-          } else if (state.swapFirstCardId === cardId) {
-            state.swapFirstCardId = null;
-          } else {
-            const i1 = human.hand.findIndex(c => c.id === state.swapFirstCardId);
-            const i2 = human.hand.findIndex(c => c.id === cardId);
-            if (i1 !== -1 && i2 !== -1) {
-              [human.hand[i1], human.hand[i2]] = [human.hand[i2], human.hand[i1]];
-            }
-            state.swapFirstCardId = null;
-            renderHumanArea(); // đổi chỗ thật sự mới cần dựng lại
-            return;
-          }
-          updateHandSelectionVisual();
-          return;
-        }
-        if (!isHumanActionPhase() && !getMyAbilities().sp) return; // chưa tới lượt vẫn chọn được Tốt để Trình làng
+        if (state.onlineMode && state.online.viewer && state.online.viewer !== 'player') return;
         SFX.tap();
         if (state.selectedIds.has(cardId)) state.selectedIds.delete(cardId);
         else state.selectedIds.add(cardId);
@@ -3850,9 +4062,12 @@
         };
       }
 
+      let handRenderPending = false;
       function renderHumanArea() {
         const human = state.players[0];
         if (!human) return;
+        // Đang kéo bài: hoãn dựng lại tay bài tới khi thả (tránh mất lá đang kéo)
+        if (dragState) { handRenderPending = true; renderActionButtonsState(); return; }
         const isFan = state.settings.handLayout === 'fan';
         document.getElementById('fanContainer').classList.toggle('hidden', !isFan);
         document.getElementById('flatContainer').classList.toggle('hidden', isFan);
@@ -3866,16 +4081,16 @@
         const doDeal = state.dealAnimActive && human.hand.length > 0 && human.hand[0].rank;
         if (doDeal) state.dealAnimActive = false;
 
-        const realHand = human.hand.filter(c => c && c.rank);
+        const realHand = orderedHand(human.hand.filter(c => c && c.rank));
         const cardsHtml = realHand.map(c => createCardHTML(c, {
           selected: state.selectedIds.has(c.id),
           swapActive: state.swapFirstCardId === c.id,
-          playable: isTurn || state.manualSortMode,
+          playable: true,
           banned: isTurn && state.phase === 'lead' && banNow && c.rank > maxBanRank,
           dealAnim: doDeal
         })).join('');
 
-        const sortText = state.manualSortMode ? 'XẾP: THỦ CÔNG' : 'XẾP: TỰ ĐỘNG';
+        const sortText = state.handOrder ? '↺ XẾP TỰ ĐỘNG' : 'XẾP: TỰ ĐỘNG';
         document.getElementById('fanBtnSortMode').textContent = sortText;
         document.getElementById('btnSortModeFlat').textContent = sortText;
 
@@ -3923,7 +4138,7 @@
             el.style.transformOrigin = `center ${Math.round(geo.R)}px`;
             el.style.transform = `translateY(${-slot.row.gap}px) rotate(${deg}deg) translateY(${isSel ? -geo.lift : 0}px)`;
             if (doDeal) el.style.animationDelay = `${i * 32}ms`;
-            el.addEventListener('click', () => handleHandCardClick(id));
+            attachCardPointer(el, id, true);
           });
           requestAnimationFrame(() => requestAnimationFrame(() => layer.classList.remove('no-trans')));
         } else {
@@ -3943,22 +4158,27 @@
 
           // 1 HÀNG DUY NHẤT cho cả 16 quân: tự tính độ chồng vừa khít màn hình
           const handEl = document.getElementById('humanHandFlat');
-          const sigF = JSON.stringify(['flat', realHand.map(c => c.id), isTurn, state.manualSortMode, banNow, state.phase === 'lead', handEl.clientWidth]);
+          // Dàn hàng ngang: mỗi lá chỉ che tối đa 1/5 lá bên dưới; không đủ chỗ thì thu nhỏ bài
+          const availW = Math.max(240, handEl.clientWidth - 16);
+          const nCards = Math.max(1, realHand.length);
+          const baseW = window.innerWidth < 640 ? 52 : (window.innerHeight < 640 ? 50 : 68);
+          const flatW = Math.max(22, Math.min(baseW, Math.floor(availW / (0.8 * (nCards - 1) + 1))));
+          handEl.style.setProperty('--flw', flatW + 'px');
+          const sigF = JSON.stringify(['flat', realHand.map(c => c.id), isTurn, state.manualSortMode, banNow, state.phase === 'lead', handEl.clientWidth, flatW]);
           if (sigF === lastHandSig && !doDeal) { updateHandSelectionVisual(); return; }
           lastHandSig = sigF;
           handEl.innerHTML = cardsHtml;
           const cardEls = handEl.querySelectorAll('.tc-card');
           const n = cardEls.length;
-          const availW = Math.max(240, handEl.clientWidth - 16);
-          const cardW = cardEls[0] ? cardEls[0].offsetWidth : 58;
+          const cardW = flatW;
           const neededW = n * (cardW + 4);
-          const overlap = neededW > availW && n > 1 ? Math.ceil((n * cardW - availW) / (n - 1)) + 2 : 0;
+          const overlap = neededW > availW && n > 1 ? Math.min(Math.floor(cardW * 0.2), Math.ceil((n * cardW - availW) / (n - 1))) : 0;
 
           cardEls.forEach((el, i) => {
             el.style.marginLeft = i === 0 ? '0px' : (overlap > 0 ? `-${overlap}px` : '4px');
             el.style.zIndex = String(i + 1);
             if (doDeal) el.style.animationDelay = `${i * 32}ms`;
-            el.addEventListener('click', () => handleHandCardClick(el.getAttribute('data-card-id')));
+            attachCardPointer(el, el.getAttribute('data-card-id'), false);
           });
         }
         renderActionButtonsState();
@@ -3973,7 +4193,7 @@
         const banned = violatesFirstTurnBan(selected, state);
         const isTurn = isHumanActionPhase();
 
-        let disabled = true, btnText = 'Chờ lượt', msg = state.manualSortMode ? 'Chế độ xếp tay: bấm 2 lá để đổi chỗ.' : 'Đang chờ lượt...';
+        let disabled = true, btnText = 'Chờ lượt', msg = selected.length ? `Đã chọn ${selected.length} lá — chờ tới lượt` : 'Đang chờ lượt... (kéo-thả để tự xếp bài)';
         const abil = getMyAbilities();
         if (abil.sp && !state.manualSortMode) {
           const v = validateSpecialSelectionLocal(selected);
@@ -4038,6 +4258,7 @@
         document.getElementById('approveCountBadge').textContent = String(state.pendingJoinRequests.length);
 
         const inGame = state.screen === 'game';
+        if (!inGame) document.getElementById('btnRestoreSummary').classList.add('hidden');
         renderDealBox();
         document.querySelectorAll('.sim-only').forEach(el => el.classList.toggle('hidden', state.onlineMode));
         const nsw = document.getElementById('netSignalWrap');
@@ -4380,16 +4601,44 @@
           if (onlineSend('declare_trang')) return;
           executeAnTrang(0);
         }
+        // Nút xếp tự động: bỏ thứ tự tự xếp, xếp lại theo độ mạnh
         function onToggleSortMode() {
           SFX.tap();
-          state.manualSortMode = !state.manualSortMode;
+          state.manualSortMode = false;
           state.swapFirstCardId = null;
-          if (!state.manualSortMode && state.players[0]) {
-            state.players[0].hand = sortHand(state.players[0].hand);
-            showToast('Đã xếp lại bài tự động!', 'emerald');
-          }
+          saveHandOrder(null);
+          lastHandSig = '';
           renderHumanArea();
+          showToast('Đã xếp lại bài tự động! (Kéo-thả lá bài để tự xếp)', 'emerald');
         }
+
+        // Bot-mode: hết giờ mà mình chưa thao tác → máy tự quyết (giống server Online)
+        setInterval(() => {
+          if (state.onlineMode || state.screen !== 'game') return;
+          const key = localActKey();
+          if (!key) { state.localAct = null; return; }
+          if (!state.localAct || state.localAct.key !== key) {
+            const now = Date.now();
+            state.localAct = { key, start: now, deadline: now + LOCAL_TIMEOUTS[state.phase] };
+            return;
+          }
+          if (Date.now() < state.localAct.deadline) return;
+          state.localAct = null;
+          const hand = state.players[0].hand;
+          const weakest = k => hand.slice().sort((a, b) => a.strength - b.strength).slice(0, k);
+          showToast('Hết giờ — máy tự đánh hộ bạn.', 'gold');
+          if (state.phase === 'lead' || state.phase === 'follow') { state.selectedIds.clear(); botTakeTurn(0); }
+          else if (state.phase === 'reveal_choice') {
+            const hp = state.trickPlays[0];
+            applyRevealDecision(0, !!(hp && isValidCounterPlay(hp) && hp.combo.strength > getCurrentHighestRevealedStrength()));
+          } else if (state.phase === 'special_discard' && state.pendingSpecialDiscard) {
+            state.selectedIds = new Set(weakest(state.pendingSpecialDiscard.count).map(c => c.id));
+            onHumanPlay();
+          } else if (state.phase === 'vay_counter') {
+            state.selectedIds = new Set(weakest(2).map(c => c.id));
+            onHumanPlay();
+          }
+        }, 250);
 
         document.getElementById('btnPlay').addEventListener('click', onHumanPlay);
         document.getElementById('fanBtnPlay').addEventListener('click', onHumanPlay);
@@ -4852,6 +5101,11 @@
           lastHandSig = '';
         };
         window.updateChatMode = updateChatMode;
+        document.getElementById('chatPeek').addEventListener('click', (e) => {
+          e.stopPropagation();
+          document.getElementById('chatBodyWrap').classList.remove('hidden');
+          syncChatCollapsed();
+        });
         document.getElementById('btnChatHdr').addEventListener('click', (e) => {
           e.stopPropagation();
           document.getElementById('chatBodyWrap').classList.toggle('hidden');
@@ -4878,7 +5132,7 @@
         document.getElementById('btnSendChat').addEventListener('click', () => {
           const inp = document.getElementById('chatInput');
           const v = inp.value.trim();
-          if (v) { if (state.onlineMode && state.wsClient) { state.wsClient.send('chat', { text: v }); } else { pushChatMessage(state.guestName, v, false); } inp.value = ''; SFX.tap(); }
+          if (v) { if (state.onlineMode && state.wsClient) { state.wsClient.send('chat', { text: v }); } else { pushChatMessage(state.guestName, v, false); if (state.screen === 'game') showChatBubble(0, v); } inp.value = ''; SFX.tap(); }
         });
         document.getElementById('chatInput').addEventListener('keydown', (e) => {
           if (e.key === 'Enter') document.getElementById('btnSendChat').click();
@@ -4940,7 +5194,7 @@
         initEvents();
         renderAll();
         scheduleFit();
-        if (location.search.includes('tcdebug')) window.__tc = { state, applyOnlineStateSync, canDeclareSpecialLocal, canDeclareTrangLocal, executeAnTrang, playThrowFx, renderAll, buildDeck, getBinh };
+        if (location.search.includes('tcdebug')) window.__tc = { get drag() { return dragState; }, state, applyOnlineStateSync, canDeclareSpecialLocal, canDeclareTrangLocal, executeAnTrang, playThrowFx, renderAll, buildDeck, getBinh };
 
         // Có ?room=TC-xxxx trên link (link mời hoặc tải lại trang) → tự vào lại đúng bàn
         try {
