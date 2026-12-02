@@ -19,9 +19,40 @@ tam-cuc-online-cloudflare/
 │   │   └── ket/              # 5 file ảnh chúc mừng Kết (Đôi, Ba, Tứ, Ngũ, Lợn)
 │   ├── index.html            # Giao diện chiếu bài (nhẹ, gọi ảnh từ ./assets/)
 │   ├── config.js             # Cấu hình URL Cloudflare Worker (1 dòng)
-│   └── ws-client.js          # Module kết nối WebSocket & tự kết nối lại
+│   ├── ws-client.js          # WebSocket: ping 20s, tự nối lại 1.2s→6s, báo icon sóng
+│   └── sw.js                 # Service Worker: lưu sẵn ảnh/font trên máy người chơi
 └── README.md
 ```
+
+## Cập nhật nhanh (đã có sẵn repo & Worker)
+
+```bash
+# Backend (Worker + Durable Objects) — chạy lại để server nhận luật mới
+cd backend
+npm install
+npx wrangler deploy
+
+# Frontend (Cloudflare Pages tự deploy khi push)
+cd ..
+git add .
+git commit -m "Mo ta thay doi"
+git push
+```
+
+Kiểm tra server: mở `<WORKER_URL>/api/health` → thấy `"version":"2.0.0"` là đã chạy bản mới.
+
+## Nhật ký phiên bản
+
+**v2.0.0**
+- Mức Bình cố định theo số người: Tay 2 = 8 lá, Tay 3 = 3 lá, Tay 4 = 2 lá (`Điểm ván thường = Quân ăn − Bình`, tổng bàn = 0).
+- Bàn 3 người bỏ đúng 5 lá: Tướng Đỏ, Tướng Đen, 1 Sỹ Đỏ, 1 Sỹ Đen, 1 Tốt Đen (còn 27 lá, mỗi nhà 9). Tứ tử Đen = đủ bộ → Trình làng & Cướp cái; Tứ tử Đỏ không cướp cái.
+- Trình làng chỉ ở nước đầu tiên; về sau chỉ khi đang cầm Cái mà vẫn còn Tứ/Ngũ tử.
+- Luật mới **Ăn trắng đặc biệt** (bàn 3–4 người): bài chia ra toàn Đỏ/toàn Đen, cầm Cái ở lượt 1–4 → hạ ăn tất, truy hồi cả quân đã đánh để trình làng. Toàn Đen: 3 người 6 lá/nhà, 4 người 4 lá/nhà; Toàn Đỏ: 3 người 4 lá/nhà, 4 người 3 lá/nhà (chỉnh được trong Cấu hình Admin).
+- Server Online viết lại đầy đủ luật (trình làng, vẩy đôi, hạ quân, ép kết, đền, 2 chế độ điểm) với luồng úp đồng thời → 2s mở bài Cái → ngửa/chui đồng thời → giữ 3s → thu quân. Người mất mạng/treo máy được đánh hộ để bàn không bị kẹt.
+- Ném/tặng đồ bay đúng từ người ném tới người nhận theo góc nhìn từng máy; hiệu ứng vỡ trứng/cà chua + âm thanh mới.
+- Bài chỉ xòe 1 lần khi chia; chọn bài không dựng lại quạt.
+- Toàn màn hình, không thanh trượt, tự co giãn cho PC ngang, điện thoại dọc & xoay ngang.
+- Tải trước toàn bộ ảnh + Service Worker cache; tự vào lại bàn khi tải lại trang (`?room=TC-xxxx`).
 
 ---
 

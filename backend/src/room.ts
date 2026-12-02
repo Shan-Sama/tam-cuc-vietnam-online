@@ -1,8 +1,27 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  Card, Combo, RoomRules, AdminScoringConfig, DEFAULT_ADMIN_CFG,
-  buildDeck, shuffle, sortHand, classifyCombo, isEligibleKetCombo, violatesFirstTurnBan
+  Card, Combo, CardColor, RoomRules, AdminScoringConfig, DEFAULT_ADMIN_CFG, DEFAULT_RULES, BINH,
+  buildDeck, shuffle, sortHand, classifyCombo, isEligibleKetCombo, violatesFirstTurnBan,
+  findSpecial, comboStealsDealer, findVayPair, monoColorOf, getAllCombosOfSize, pickWeakestCards,
+  getTraditionalKetPoints, getModernKetBonus, getTrangPerHouse
 } from './rules';
+
+// ============================================================
+// THỜI GIAN CHUẨN CỦA LUỒNG ĐÁNH ONLINE
+// ============================================================
+const OPEN_DELAY_MS = 2000;        // Người cuối úp xong → chờ 2s rồi lật bài Cái
+const TRICK_VIEW_MS = 3000;        // Giữ bài trên chiếu 3s cho cả bàn xem rồi mới thu quân
+const FINAL_SINGLE_OPEN_MS = 1500; // Sau Vẩy Đôi: hạ úp lá cuối rồi ngửa
+const LEAD_TIMEOUT_MS = 60000;     // Cái treo máy quá lâu → tự đánh hộ
+const ACT_TIMEOUT_MS = 35000;      // Úp / Bỏ bài quá lâu → tự đánh hộ
+const REVEAL_TIMEOUT_MS = 20000;   // Ngửa / Chui quá lâu → tự quyết hộ
+const OFFLINE_ACT_MS = 4000;       // Người mất kết nối → đánh hộ sau 4s để bàn không bị treo
+
+type Phase =
+  | 'lobby' | 'lead' | 'follow' | 'opening' | 'reveal_choice' | 'trick_end'
+  | 'special_discard' | 'vay_counter' | 'roundEnd';
+
+type TrickKind = 'normal' | 'special' | 'vay' | 'final_single' | 'soquantu';
 
 interface SeatPlayer {
   id: string;
@@ -11,23 +30,52 @@ interface SeatPlayer {
   seatIndex: number;
   connected: boolean;
   hand: Card[];
-  wonCards: number;
   wonCardsList: Card[];
   totalScore: number;
   roundScore: number;
   note: string;
 }
 
-interface PendingRequest {
-  sessionToken: string;
-  name: string;
-}
+interface PendingRequest { sessionToken: string; name: string; }
 
 interface TrickPlay {
   cards: Card[];
   combo: Combo | null;
-  status: 'facedown' | 'revealed';
+  status: 'facedown' | 'revealed' | 'chui';
+  isSpecial?: boolean;
+  winIds?: string[]; // So Quân Tử: id quân được ăn
 }
+
+interface WinEvent { playerIdx: number; type: string; strength: number; rank?: number; color: string; label: string; }
+
+interface KetResult {
+  winnerIdx: number;
+  loserIdx: number | null;
+  combo: Combo;
+  isOverridden: boolean;
+  isRedTotOverBlackTot: boolean;
+  denPlayerIdx: number | null;
+  denReason: string;
+}
+
+interface TrangResult {
+  playerIdx: number;
+  color: CardColor;
+  cards: Card[];      // Toàn bộ bài được chia
+  recovered: Card[];  // Các quân đã đánh ra trước đó (được truy hồi)
+  perHouse: number;
+}
+
+interface PendingSpecial {
+  declarerIdx: number;
+  kind: 'quad' | 'quint';
+  color: CardColor;
+  count: number;
+  label: string;
+  counterIdx: number | null;
+}
+
+interface FxEvent { seq: number; kind: string; text: string; playerIdx: number; ts: number; }
 
 interface RoomState {
   roomCode: string;
@@ -39,21 +87,41 @@ interface RoomState {
   rules: RoomRules;
   adminCfg: AdminScoringConfig;
   roundNumber: number;
-  phase: 'lobby' | 'preparing' | 'lead' | 'follow' | 'reveal_choice' | 'reveal' | 'roundEnd';
+  matchOver: boolean;
+  phase: Phase;
   players: SeatPlayer[];
   pendingApprovals: PendingRequest[];
   waitingQueue: PendingRequest[];
   dealerIdx: number;
-  turnIdx: number;
+  lastRoundWinnerIdx: number;
   leadPlayerIdx: number;
   leadCombo: Combo | null;
   trickNumber: number;
+  trickKind: TrickKind;
   firstTurnBanActive: boolean;
   trickPlays: Record<number, TrickPlay>;
-  revealQueue: number[];
+  actors: number[];
+  trickWinnerIdx: number | null;
   trashCount: number;
+  specialDeclared: number[];
+  pendingSpecial: PendingSpecial | null;
+  dealtHands: Record<number, Card[]>;
+  trickStartHands: Record<number, Card[]>;
+  lastNonFinalTrick: { leadPlayerIdx: number; winnerIdx: number; winCombo: Combo; handsSnapshot: Record<number, Card[]> } | null;
+  earlyHighRedEvents: WinEvent[];
+  earlyWinningEvents: WinEvent[];
+  ketResult: KetResult | null;
+  trangResult: TrangResult | null;
+  roundEvent: string;
+  roundHistory: Array<{ round: number; note: string; scores: Array<{ name: string; roundScore: number; totalScore: number }> }>;
+  bocCai: { card: Card; dealerIdx: number; fromIdx: number } | null;
+  phaseStartedAt: number;
+  hardDeadline: number;
+  fx: FxEvent[];
+  fxSeq: number;
   chat: Array<{ sender: string; text: string; isSystem?: boolean; ts: number }>;
   seatVote: { requesterName: string; votes: Record<string, 'yes' | 'no' | 'pending'> } | null;
+  updatedAt: number;
 }
 
 export class TamCucRoom extends DurableObject {
@@ -61,76 +129,126 @@ export class TamCucRoom extends DurableObject {
 
   constructor(ctx: DurableObjectState, env: Record<string, unknown>) {
     super(ctx, env);
+    // Ping/Pong tự động không đánh thức Durable Object → giữ kết nối rẻ & ổn định
+    try { this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong')); } catch {}
     this.ctx.blockConcurrencyWhile(async () => {
       const saved = await this.ctx.storage.get<RoomState>('room');
-      if (saved) this.room = saved;
+      if (saved) this.room = this.migrate(saved);
     });
+  }
+
+  /** Bù trường mới cho phòng tạo từ phiên bản cũ */
+  private migrate(r: RoomState): RoomState {
+    r.rules = { ...DEFAULT_RULES, ...(r.rules || {}) };
+    r.adminCfg = { ...DEFAULT_ADMIN_CFG, ...(r.adminCfg || {}) };
+    r.players = (r.players || []).map(p => ({ ...p, wonCardsList: p.wonCardsList || [] }));
+    r.actors = r.actors || [];
+    r.fx = r.fx || [];
+    r.fxSeq = r.fxSeq || 0;
+    r.roundHistory = r.roundHistory || [];
+    r.specialDeclared = r.specialDeclared || [];
+    r.dealtHands = r.dealtHands || {};
+    r.trickStartHands = r.trickStartHands || {};
+    r.earlyHighRedEvents = r.earlyHighRedEvents || [];
+    r.earlyWinningEvents = r.earlyWinningEvents || [];
+    r.trickKind = r.trickKind || 'normal';
+    r.lastRoundWinnerIdx = r.lastRoundWinnerIdx ?? 0;
+    r.matchOver = Boolean(r.matchOver);
+    const valid: Phase[] = ['lobby', 'lead', 'follow', 'opening', 'reveal_choice', 'trick_end', 'special_discard', 'vay_counter', 'roundEnd'];
+    if (!valid.includes(r.phase)) r.phase = r.roundNumber > 0 ? 'roundEnd' : 'lobby';
+    return r;
   }
 
   private async save() {
     if (this.room) {
+      this.room.updatedAt = Date.now();
       await this.ctx.storage.put('room', this.room);
     }
   }
 
+  // ============================================================
+  // HTTP + WEBSOCKET
+  // ============================================================
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
-    // HTTP POST /init -> khởi tạo phòng mới từ Worker entry
     if (request.method === 'POST' && url.pathname.endsWith('/init')) {
-      const body = await request.json() as Partial<RoomState> & { hostName?: string };
+      // Chống tạo trùng mã phòng đang có người chơi
+      if (this.room && this.room.players.length > 0 && Date.now() - (this.room.updatedAt || 0) < 6 * 3600 * 1000) {
+        return Response.json({ ok: false, error: 'room_in_use' }, { status: 409 });
+      }
+      const body = await request.json() as Partial<RoomState> & { rules?: Partial<RoomRules>; adminCfg?: Partial<AdminScoringConfig> };
       const hostToken = crypto.randomUUID();
       this.room = {
         roomCode: body.roomCode || 'TC-0000',
-        password: body.password || '',
+        password: (body.password || '').slice(0, 12),
         hostToken,
         maxPlayers: Math.min(4, Math.max(2, Number(body.maxPlayers) || 4)),
-        maxRounds: Number(body.maxRounds ?? 5),
+        maxRounds: Math.max(0, Number(body.maxRounds ?? 5) || 0),
         scoreMode: body.scoreMode === 'modern' ? 'modern' : 'traditional',
-        rules: body.rules || {
-          bocCai: true, firstTurnBan: true, trinhLangCounts1: true,
-          tuTuTrinh: true, vay: true, epKet: true, soQuanTu: true, den: true
-        },
+        rules: { ...DEFAULT_RULES, ...(body.rules || {}) },
         adminCfg: { ...DEFAULT_ADMIN_CFG, ...(body.adminCfg || {}) },
         roundNumber: 0,
+        matchOver: false,
         phase: 'lobby',
         players: [],
         pendingApprovals: [],
         waitingQueue: [],
         dealerIdx: 0,
-        turnIdx: 0,
+        lastRoundWinnerIdx: 0,
         leadPlayerIdx: 0,
         leadCombo: null,
         trickNumber: 1,
+        trickKind: 'normal',
         firstTurnBanActive: true,
         trickPlays: {},
-        revealQueue: [],
+        actors: [],
+        trickWinnerIdx: null,
         trashCount: 0,
+        specialDeclared: [],
+        pendingSpecial: null,
+        dealtHands: {},
+        trickStartHands: {},
+        lastNonFinalTrick: null,
+        earlyHighRedEvents: [],
+        earlyWinningEvents: [],
+        ketResult: null,
+        trangResult: null,
+        roundEvent: '',
+        roundHistory: [],
+        bocCai: null,
+        phaseStartedAt: Date.now(),
+        hardDeadline: 0,
+        fx: [],
+        fxSeq: 0,
         chat: [{ sender: 'Hệ thống', text: 'Phòng Tam Cúc Online đã sẵn sàng!', isSystem: true, ts: Date.now() }],
-        seatVote: null
+        seatVote: null,
+        updatedAt: Date.now()
       };
+      await this.ctx.storage.deleteAlarm();
       await this.save();
       return Response.json({ ok: true, roomCode: this.room.roomCode, hostToken });
     }
 
-    // WebSocket Upgrade (WebSocket Hibernation API)
     if (request.headers.get('Upgrade') === 'websocket') {
-      if (!this.room) {
-        return new Response('Room not found', { status: 404 });
-      }
-      const pair = new WebSocketPair();
-      const [client, server] = Object.values(pair);
-      const token = url.searchParams.get('token') || crypto.randomUUID();
+      if (!this.room) return new Response('Room not found', { status: 404 });
+      const token = (url.searchParams.get('token') || crypto.randomUUID()).slice(0, 64);
       const name = (url.searchParams.get('name') || 'Guest #' + Math.floor(1000 + Math.random() * 9000)).slice(0, 20);
       const pass = url.searchParams.get('pass') || '';
-
-      if (this.room.password && this.room.password !== pass && token !== this.room.hostToken) {
+      const isKnown = this.room.players.some(p => p.sessionToken === token);
+      if (this.room.password && this.room.password !== pass && token !== this.room.hostToken && !isKnown) {
         return new Response('Invalid room password', { status: 403 });
       }
 
+      // Đóng các socket cũ của cùng phiên (tab cũ / mạng chập chờn)
+      for (const old of this.ctx.getWebSockets(token)) {
+        try { old.close(4000, 'replaced'); } catch {}
+      }
+
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server, [token]);
       server.serializeAttachment({ token, name });
-
       await this.handleJoin(token, name);
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -145,339 +263,979 @@ export class TamCucRoom extends DurableObject {
   }
 
   private async handleJoin(token: string, name: string) {
-    if (!this.room) return;
-    // Reconnect check
-    const existing = this.room.players.find(p => p.sessionToken === token);
+    const r = this.room;
+    if (!r) return;
+    const existing = r.players.find(p => p.sessionToken === token);
     if (existing) {
+      const wasOffline = !existing.connected;
       existing.connected = true;
       existing.name = name;
-      this.pushSystemChat(`${name} đã kết nối lại bàn chơi.`);
+      if (wasOffline) this.pushSystemChat(`${name} đã kết nối lại bàn chơi.`);
       await this.save();
       this.broadcastState();
       return;
     }
 
-    // First joiner (or host) joins immediately; others join if lobby & < 4, else pending approval
-    const isHost = token === this.room.hostToken || this.room.players.length === 0;
-    if (isHost && this.room.players.length === 0) {
-      this.room.hostToken = token;
-    }
+    if (r.players.length === 0) r.hostToken = token;
+    const isHost = token === r.hostToken;
+    const canSitNow = (r.phase === 'lobby' || r.phase === 'roundEnd') && r.players.length < r.maxPlayers;
 
-    if (this.room.phase === 'lobby' && this.room.players.length < 4 && (isHost || this.room.players.length < this.room.maxPlayers)) {
-      this.room.players.push({
-        id: 'p_' + this.room.players.length,
-        sessionToken: token,
-        name,
-        seatIndex: this.room.players.length,
-        connected: true,
-        hand: [],
-        wonCards: 0,
-        wonCardsList: [],
-        totalScore: 0,
-        roundScore: 0,
-        note: ''
-      });
+    if (canSitNow || (isHost && r.players.length < 4)) {
+      this.addPlayer(token, name);
       this.pushSystemChat(`${name} vừa vào bàn.`);
-    } else if (!this.room.pendingApprovals.some(r => r.sessionToken === token)) {
-      this.room.pendingApprovals.push({ sessionToken: token, name });
+    } else if (!r.pendingApprovals.some(q => q.sessionToken === token) && !r.waitingQueue.some(q => q.sessionToken === token)) {
+      r.pendingApprovals.push({ sessionToken: token, name });
       this.pushSystemChat(`${name} đang xin Chủ bàn duyệt vào phòng.`);
     }
-
     await this.save();
     this.broadcastState();
   }
 
+  private addPlayer(token: string, name: string) {
+    const r = this.room!;
+    r.players.push({
+      id: 'p_' + token.slice(0, 8),
+      sessionToken: token,
+      name,
+      seatIndex: r.players.length,
+      connected: true,
+      hand: [],
+      wonCardsList: [],
+      totalScore: 0,
+      roundScore: 0,
+      note: ''
+    });
+  }
+
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (!this.room || typeof raw !== 'string') return;
+    if (raw === 'ping') { try { ws.send('pong'); } catch {} return; }
     const meta = ws.deserializeAttachment() as { token: string; name: string } | null;
     if (!meta) return;
 
     let msg: { type: string; payload?: Record<string, unknown> };
     try { msg = JSON.parse(raw); } catch { return; }
-
-    const pIdx = this.room.players.findIndex(p => p.sessionToken === meta.token);
-    const isHost = meta.token === this.room.hostToken;
+    const r = this.room;
+    const pIdx = r.players.findIndex(p => p.sessionToken === meta.token);
+    const isHost = meta.token === r.hostToken;
+    const ids = Array.isArray(msg.payload?.cardIds) ? (msg.payload!.cardIds as unknown[]).map(String) : [];
 
     switch (msg.type) {
       case 'host_deal':
-        if (isHost && this.room.players.length >= 2) {
-          this.startRound();
-        }
+        if (isHost && r.players.length >= 2 && (r.phase === 'lobby' || r.phase === 'roundEnd')) this.startRound();
         break;
 
       case 'host_approve':
-        if (isHost && msg.payload?.token) {
-          const reqIdx = this.room.pendingApprovals.findIndex(r => r.sessionToken === msg.payload?.token);
+        if (isHost && typeof msg.payload?.token === 'string') {
+          const reqIdx = r.pendingApprovals.findIndex(q => q.sessionToken === msg.payload?.token);
           if (reqIdx !== -1) {
-            const [req] = this.room.pendingApprovals.splice(reqIdx, 1);
+            const [req] = r.pendingApprovals.splice(reqIdx, 1);
             if (msg.payload?.accept) {
-              this.room.waitingQueue.push(req);
-              this.pushSystemChat(`Chủ bàn đã duyệt ${req.name} (sẽ vào bàn ở ván mới).`);
+              if ((r.phase === 'lobby' || r.phase === 'roundEnd') && r.players.length < 4) {
+                this.addPlayer(req.sessionToken, req.name);
+                this.pushSystemChat(`Chủ bàn đã duyệt ${req.name} vào bàn (${r.players.length} người).`);
+              } else {
+                r.waitingQueue.push(req);
+                this.pushSystemChat(`Chủ bàn đã duyệt ${req.name} (sẽ vào bàn ở ván mới).`);
+              }
             }
           }
         }
         break;
 
+      case 'leave_room':
+        if (pIdx !== -1 && (r.phase === 'lobby' || r.phase === 'roundEnd')) this.removePlayer(pIdx);
+        break;
+
       case 'play_cards':
-        if (pIdx !== -1 && Array.isArray(msg.payload?.cardIds)) {
-          this.handlePlayCards(pIdx, msg.payload.cardIds as string[]);
-        }
+        if (pIdx !== -1) this.handlePlayCards(pIdx, ids);
         break;
 
       case 'reveal_decision':
-        if (pIdx !== -1 && this.room.phase === 'reveal_choice' && this.room.turnIdx === pIdx) {
-          this.handleRevealDecision(pIdx, Boolean(msg.payload?.flip));
-        }
+        if (pIdx !== -1) this.handleRevealDecision(pIdx, Boolean(msg.payload?.flip));
+        break;
+
+      case 'declare_special':
+        if (pIdx !== -1) this.declareSpecial(pIdx);
+        break;
+
+      case 'special_discard':
+        if (pIdx !== -1) this.handleSpecialDiscard(pIdx, ids);
+        break;
+
+      case 'declare_trang':
+        if (pIdx !== -1) this.declareTrang(pIdx);
+        break;
+
+      case 'vay':
+        if (pIdx !== -1) this.declareVay(pIdx);
+        break;
+
+      case 'vay_counter':
+        if (pIdx !== -1) this.handleVayCounter(pIdx, ids);
+        break;
+
+      case 'ha_quan':
+        if (pIdx !== -1) this.declareHaQuan(pIdx);
         break;
 
       case 'chat':
         if (typeof msg.payload?.text === 'string' && msg.payload.text.trim()) {
-          const sender = pIdx !== -1 ? this.room.players[pIdx].name : meta.name;
-          this.room.chat.push({ sender, text: msg.payload.text.trim().slice(0, 80), ts: Date.now() });
-          if (this.room.chat.length > 60) this.room.chat.shift();
+          const sender = pIdx !== -1 ? r.players[pIdx].name : meta.name;
+          r.chat.push({ sender, text: msg.payload.text.trim().slice(0, 80), ts: Date.now() });
+          if (r.chat.length > 60) r.chat.shift();
         }
         break;
 
-      case 'throw_item':
-        if (pIdx !== -1 && typeof msg.payload?.targetIdx === 'number' && typeof msg.payload?.item === 'string') {
-          this.broadcastRaw({
-            type: 'throw_fx',
-            fromIdx: pIdx,
-            targetIdx: msg.payload.targetIdx,
-            item: msg.payload.item
-          });
-          return;
+      case 'throw_item': {
+        const targetIdx = Number(msg.payload?.targetIdx);
+        const item = String(msg.payload?.item || '');
+        if (pIdx !== -1 && r.players[targetIdx] && targetIdx !== pIdx && ['rose', 'gift', 'egg', 'tomato'].includes(item)) {
+          this.broadcastRaw({ type: 'throw_fx', fromIdx: pIdx, targetIdx, item, ts: Date.now() });
+          const emoji: Record<string, string> = { rose: '🌹', gift: '🎁', egg: '🥚', tomato: '🍅' };
+          const verb = item === 'rose' || item === 'gift' ? 'tặng' : 'ném';
+          this.pushSystemChat(`${r.players[pIdx].name} ${verb} ${emoji[item]} cho ${r.players[targetIdx].name}!`);
         }
         break;
+      }
 
       case 'request_seat_vote':
         if (pIdx !== -1) {
           const votes: Record<string, 'yes' | 'no' | 'pending'> = {};
-          this.room.players.forEach(p => { votes[p.sessionToken] = p.sessionToken === meta.token ? 'yes' : 'pending'; });
-          this.room.seatVote = { requesterName: this.room.players[pIdx].name, votes };
+          r.players.forEach(p => { votes[p.sessionToken] = p.sessionToken === meta.token ? 'yes' : 'pending'; });
+          r.seatVote = { requesterName: r.players[pIdx].name, votes };
         }
         break;
 
       case 'cast_seat_vote':
-        if (this.room.seatVote && meta.token in this.room.seatVote.votes) {
-          this.room.seatVote.votes[meta.token] = msg.payload?.agree ? 'yes' : 'no';
+        if (r.seatVote && meta.token in r.seatVote.votes) {
+          r.seatVote.votes[meta.token] = msg.payload?.agree ? 'yes' : 'no';
         }
         break;
+
+      default:
+        return;
     }
 
-    await this.save();
-    this.broadcastState();
+    await this.commit();
   }
 
   async webSocketClose(ws: WebSocket) {
+    await this.onSocketGone(ws);
+  }
+
+  async webSocketError(ws: WebSocket) {
+    await this.onSocketGone(ws);
+  }
+
+  private async onSocketGone(ws: WebSocket) {
     if (!this.room) return;
     const meta = ws.deserializeAttachment() as { token: string; name: string } | null;
     if (!meta) return;
+    // Nếu còn socket khác của cùng phiên (đã kết nối lại) thì không đánh dấu offline
+    const stillOpen = this.ctx.getWebSockets(meta.token).some(s => s !== ws && s.readyState === 1);
+    if (stillOpen) return;
     const p = this.room.players.find(x => x.sessionToken === meta.token);
-    if (p) {
+    if (p && p.connected) {
       p.connected = false;
-      this.pushSystemChat(`${p.name} tạm mất kết nối (giữ ghế 60s để vào lại).`);
-      await this.save();
-      this.broadcastState();
+      this.pushSystemChat(`${p.name} tạm mất kết nối (hệ thống đánh hộ để bàn không bị treo).`);
+      this.rescheduleForOffline();
+      await this.commit();
     }
+  }
+
+  async alarm() {
+    if (!this.room) return;
+    this.onTimer();
+    await this.commit();
+  }
+
+  /** Lưu + đặt lại alarm + gửi state */
+  private async commit() {
+    await this.save();
+    await this.syncAlarm();
+    this.broadcastState();
+  }
+
+  // ============================================================
+  // HẸN GIỜ (ALARM) — dùng 1 alarm duy nhất cho mọi pha
+  // ============================================================
+  private setPhase(phase: Phase, actors: number[], timeoutMs: number) {
+    const r = this.room!;
+    r.phase = phase;
+    r.actors = actors.slice();
+    r.phaseStartedAt = Date.now();
+    r.hardDeadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0;
+  }
+
+  private nextWakeAt(): number {
+    const r = this.room!;
+    if (!r.hardDeadline) return 0;
+    let at = r.hardDeadline;
+    if (r.actors.some(i => r.players[i] && !r.players[i].connected)) {
+      at = Math.min(at, Math.max(Date.now() + 300, r.phaseStartedAt + OFFLINE_ACT_MS));
+    }
+    return at;
+  }
+
+  private rescheduleForOffline() { /* nextWakeAt() tự tính lại trong syncAlarm */ }
+
+  private async syncAlarm() {
+    const at = this.room ? this.nextWakeAt() : 0;
+    if (at > 0) await this.ctx.storage.setAlarm(at);
+    else await this.ctx.storage.deleteAlarm();
+  }
+
+  private onTimer() {
+    const r = this.room!;
+    const now = Date.now();
+    const hard = r.hardDeadline > 0 && now >= r.hardDeadline - 50;
+    switch (r.phase) {
+      case 'opening':
+        if (hard) this.onOpeningDone();
+        return;
+      case 'trick_end':
+        if (hard) this.onTrickEndDone();
+        return;
+      case 'lead':
+      case 'follow':
+      case 'reveal_choice':
+      case 'special_discard':
+      case 'vay_counter': {
+        const startPhase = r.phase as Phase;
+        const targets = r.actors.filter(i => hard || !r.players[i]?.connected);
+        for (const i of targets) {
+          if ((r.phase as Phase) !== startPhase) break; // Pha đã chuyển (ví dụ mọi người đã úp xong)
+          if (!r.actors.includes(i)) continue;
+          this.autoAct(i);
+        }
+        if (r.actors.length > 0 && r.hardDeadline && Date.now() >= r.hardDeadline) {
+          r.hardDeadline = Date.now() + 1000;
+        }
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  /** Đánh hộ người treo máy / mất kết nối */
+  private autoAct(idx: number) {
+    const r = this.room!;
+    const p = r.players[idx];
+    const n = r.players.length;
+    if (!p) return;
+    if (r.phase === 'lead') {
+      if (r.rules.soQuanTu && p.hand.length === 2 && !classifyCombo(p.hand, n, true)) { this.declareHaQuan(idx); return; }
+      const whole = classifyCombo(p.hand, n, p.hand.length === 2);
+      if (p.hand.length === 2 && whole && whole.type !== 'quint') { this.handlePlayCards(idx, p.hand.map(c => c.id)); return; }
+      const singles = p.hand.filter(c => !violatesFirstTurnBan([c], n, r.firstTurnBanActive)).sort((a, b) => a.strength - b.strength);
+      const card = singles[0] || p.hand[0];
+      if (card) this.handlePlayCards(idx, [card.id]);
+      return;
+    }
+    if (r.phase === 'follow' && r.leadCombo) {
+      const need = r.leadCombo.count;
+      const best = getAllCombosOfSize(p.hand, need, n)
+        .filter(c => c.combo.type === r.leadCombo!.type && !violatesFirstTurnBan(c.cards, n, r.firstTurnBanActive))
+        .sort((a, b) => b.combo.strength - a.combo.strength)[0];
+      const cards = best ? best.cards : pickWeakestCards(p.hand, need);
+      this.handlePlayCards(idx, cards.map(c => c.id));
+      return;
+    }
+    if (r.phase === 'reveal_choice') {
+      const play = r.trickPlays[idx];
+      const canBeat = !!play && this.canFlip(play) && (play.combo!.strength > this.bestRevealedStrength());
+      this.handleRevealDecision(idx, canBeat);
+      return;
+    }
+    if (r.phase === 'special_discard' && r.pendingSpecial) {
+      const ps = r.pendingSpecial;
+      const mine = findSpecial(p.hand, n, true);
+      const canCounter = mine && mine.cards.length === ps.count && this.isCounterAllowed(mine.color, ps);
+      const cards = canCounter ? mine!.cards : pickWeakestCards(p.hand, ps.count);
+      this.handleSpecialDiscard(idx, cards.map(c => c.id));
+      return;
+    }
+    if (r.phase === 'vay_counter' && r.leadCombo) {
+      const best = getAllCombosOfSize(p.hand, 2, n)
+        .filter(c => c.combo.type === 'pair' && c.combo.strength > r.leadCombo!.strength)
+        .sort((a, b) => b.combo.strength - a.combo.strength)[0];
+      const cards = best ? best.cards : pickWeakestCards(p.hand, 2);
+      this.handleVayCounter(idx, cards.map(c => c.id));
+    }
+  }
+
+  // ============================================================
+  // VÁN MỚI, BỐC CÁI
+  // ============================================================
+  private removePlayer(pIdx: number) {
+    const r = this.room!;
+    const [gone] = r.players.splice(pIdx, 1);
+    r.players.forEach((p, i) => { p.seatIndex = i; });
+    if (gone.sessionToken === r.hostToken && r.players[0]) r.hostToken = r.players[0].sessionToken;
+    if (r.dealerIdx >= r.players.length) r.dealerIdx = 0;
+    if (r.lastRoundWinnerIdx >= r.players.length) r.lastRoundWinnerIdx = 0;
+    this.pushSystemChat(`${gone.name} đã rời bàn (${r.players.length} người).`);
+    for (const ws of this.ctx.getWebSockets(gone.sessionToken)) { try { ws.close(4001, 'left'); } catch {} }
   }
 
   private startRound() {
-    if (!this.room) return;
-    while (this.room.waitingQueue.length > 0 && this.room.players.length < 4) {
-      const newcomer = this.room.waitingQueue.shift()!;
-      this.room.players.push({
-        id: 'p_' + this.room.players.length,
-        sessionToken: newcomer.sessionToken,
-        name: newcomer.name,
-        seatIndex: this.room.players.length,
-        connected: true,
-        hand: [], wonCards: 0, wonCardsList: [], totalScore: 0, roundScore: 0, note: ''
-      });
+    const r = this.room!;
+    if (r.matchOver) {
+      r.players.forEach(p => { p.totalScore = 0; });
+      r.roundHistory = [];
+      r.roundNumber = 0;
+      r.matchOver = false;
+      this.pushSystemChat('Bắt đầu trận mới — điểm đã đặt lại về 0.');
     }
-    const n = this.room.players.length;
+    while (r.waitingQueue.length > 0 && r.players.length < 4) {
+      const q = r.waitingQueue.shift()!;
+      this.addPlayer(q.sessionToken, q.name);
+      this.pushSystemChat(`${q.name} vào bàn — tự chuyển chế độ ${r.players.length} người.`);
+    }
+    const n = r.players.length;
     const deck = shuffle(buildDeck(n));
     const perPlayer = Math.floor(deck.length / n);
 
-    this.room.roundNumber += 1;
-    this.room.trickNumber = 1;
-    this.room.firstTurnBanActive = this.room.rules.firstTurnBan;
-    this.room.trickPlays = {};
-    this.room.trashCount = 0;
-    this.room.leadCombo = null;
+    r.roundNumber += 1;
+    r.trickNumber = 1;
+    r.trickKind = 'normal';
+    r.firstTurnBanActive = r.rules.firstTurnBan;
+    r.trickPlays = {};
+    r.trashCount = 0;
+    r.leadCombo = null;
+    r.trickWinnerIdx = null;
+    r.specialDeclared = [];
+    r.pendingSpecial = null;
+    r.lastNonFinalTrick = null;
+    r.earlyHighRedEvents = [];
+    r.earlyWinningEvents = [];
+    r.ketResult = null;
+    r.trangResult = null;
+    r.roundEvent = '';
+    r.fx = [];
+    r.dealtHands = {};
 
-    this.room.players.forEach((p, idx) => {
+    r.players.forEach((p, idx) => {
       p.seatIndex = idx;
       p.hand = sortHand(deck.slice(idx * perPlayer, (idx + 1) * perPlayer));
-      p.wonCards = 0;
       p.wonCardsList = [];
       p.roundScore = 0;
       p.note = '';
+      r.dealtHands[idx] = p.hand.slice();
     });
 
-    if (this.room.rules.bocCai) {
+    if (r.lastRoundWinnerIdx >= n) r.lastRoundWinnerIdx = 0;
+    if (r.rules.bocCai) {
       const picked = deck[Math.floor(Math.random() * deck.length)];
       const seq = n === 3 ? [6, 5, 4, 3, 2, 1] : [7, 6, 5, 4, 3, 2, 1];
       const steps = Math.max(0, seq.indexOf(picked.rank));
-      this.room.dealerIdx = (this.room.dealerIdx + steps) % n;
-      this.pushSystemChat(`Ván ${this.room.roundNumber} — Bốc cái (${picked.name}): ${this.room.players[this.room.dealerIdx].name} cầm Cái!`);
+      r.dealerIdx = (r.lastRoundWinnerIdx + steps) % n;
+      r.bocCai = { card: picked, dealerIdx: r.dealerIdx, fromIdx: r.lastRoundWinnerIdx };
+      this.pushSystemChat(`Ván ${r.roundNumber} — Bốc cái (${picked.name}): ${r.players[r.dealerIdx].name} cầm Cái!`);
+    } else {
+      r.dealerIdx = r.roundNumber === 1 ? Math.floor(Math.random() * n) : r.lastRoundWinnerIdx;
+      r.bocCai = null;
+      this.pushSystemChat(`Ván ${r.roundNumber}: ${r.players[r.dealerIdx].name} cầm Cái.`);
     }
-    this.room.leadPlayerIdx = this.room.dealerIdx;
-    this.room.turnIdx = this.room.dealerIdx;
-    this.room.phase = 'lead';
+    this.pushFx('deal', `Ván ${r.roundNumber}`, r.dealerIdx);
+    this.beginLead();
+  }
+
+  private beginLead() {
+    const r = this.room!;
+    r.trickPlays = {};
+    r.leadCombo = null;
+    r.trickWinnerIdx = null;
+    r.trickKind = 'normal';
+    r.pendingSpecial = null;
+    r.leadPlayerIdx = r.dealerIdx;
+    r.trickStartHands = {};
+    r.players.forEach((p, i) => { r.trickStartHands[i] = p.hand.slice(); });
+    this.setPhase('lead', [r.dealerIdx], LEAD_TIMEOUT_MS);
+  }
+
+  // ============================================================
+  // GỌI BÀI → ÚP ĐỒNG THỜI → 2s MỞ BÀI CÁI → NGỬA/CHUI ĐỒNG THỜI → 3s XEM → THU QUÂN
+  // ============================================================
+  private pickFromHand(p: SeatPlayer, cardIds: string[]): Card[] | null {
+    const unique = Array.from(new Set(cardIds));
+    if (unique.length === 0 || unique.length !== cardIds.length) return null;
+    const picked = p.hand.filter(c => unique.includes(c.id));
+    return picked.length === unique.length ? picked : null;
   }
 
   private handlePlayCards(pIdx: number, cardIds: string[]) {
-    if (!this.room || (this.room.phase !== 'lead' && this.room.phase !== 'follow') || this.room.turnIdx !== pIdx) return;
-    const player = this.room.players[pIdx];
-    const idSet = new Set(cardIds);
-    const picked = player.hand.filter(c => idSet.has(c.id));
-    if (picked.length !== cardIds.length || picked.length === 0) return;
+    const r = this.room!;
+    const n = r.players.length;
+    const player = r.players[pIdx];
+    if (!r.actors.includes(pIdx)) return;
+    const picked = this.pickFromHand(player, cardIds);
+    if (!picked) return;
+    const idSet = new Set(picked.map(c => c.id));
 
-    const n = this.room.players.length;
-    const combo = classifyCombo(picked, n, player.hand.length === 2);
-
-    if (this.room.phase === 'lead') {
+    if (r.phase === 'lead') {
+      const isFinal = picked.length === player.hand.length;
+      const combo = classifyCombo(picked, n, player.hand.length === 2 && picked.length === 2);
       if (!combo || combo.type === 'quint') return;
-      if (violatesFirstTurnBan(picked, n, this.room.firstTurnBanActive)) return;
-      player.hand = player.hand.filter(c => !idSet.has(c.id));
-      this.room.leadCombo = combo;
-      this.room.leadPlayerIdx = pIdx;
-      this.room.trickPlays[pIdx] = { cards: picked, combo, status: 'facedown' };
-
-      // Nếu Kết cuối (hết bài) -> tự hạ bài cả làng sang reveal_choice
-      if (player.hand.length === 0) {
-        this.room.players.forEach((p, idx) => {
-          if (idx === pIdx) return;
-          const rem = p.hand.splice(0, p.hand.length);
-          this.room!.trickPlays[idx] = { cards: rem, combo: classifyCombo(rem, n, rem.length === 2), status: 'facedown' };
-        });
-        this.beginRevealChoice();
+      if (violatesFirstTurnBan(picked, n, r.firstTurnBanActive)) return;
+      if (r.rules.epKet && player.hand.length === 2 && picked.length !== 2 && isEligibleKetCombo(classifyCombo(player.hand, n, true))) return;
+      if (r.rules.soQuanTu && player.hand.length === 2 && !classifyCombo(player.hand, n, true)) {
+        // Còn 2 lá lẻ: phải Hạ Quân thay vì gọi 1–1
+        this.declareHaQuan(pIdx);
         return;
       }
-      this.room.phase = 'follow';
-      this.room.turnIdx = (pIdx + 1) % n;
+
+      player.hand = player.hand.filter(c => !idSet.has(c.id));
+      r.leadCombo = combo;
+      r.leadPlayerIdx = pIdx;
+      r.trickKind = 'normal';
+      r.trickPlays = { [pIdx]: { cards: picked, combo, status: 'facedown' } };
+
+      const ketCall = isFinal && isEligibleKetCombo(combo);
+      this.pushFx('call', ketCall ? `Kết ${combo.label}!` : this.callText(combo.count), pIdx);
+
+      if (isFinal) {
+        // Vòng Kết cuối: bài cả làng tự hạ xuống, chỉ việc bấm Đè hoặc Chui
+        r.players.forEach((p, idx) => {
+          if (idx === pIdx) return;
+          const rem = p.hand.splice(0, p.hand.length);
+          r.trickPlays[idx] = { cards: rem, combo: classifyCombo(rem, n, rem.length === 2), status: 'facedown' };
+        });
+        this.setPhase('opening', [], OPEN_DELAY_MS);
+        return;
+      }
+      this.setPhase('follow', r.players.map((_, i) => i).filter(i => i !== pIdx), ACT_TIMEOUT_MS);
       return;
     }
 
-    // Follow phase
-    if (!this.room.leadCombo || picked.length !== this.room.leadCombo.count) return;
-    player.hand = player.hand.filter(c => !idSet.has(c.id));
-    this.room.trickPlays[pIdx] = { cards: picked, combo, status: 'facedown' };
-
-    if (Object.keys(this.room.trickPlays).length === n) {
-      this.beginRevealChoice();
-    } else {
-      this.room.turnIdx = (pIdx + 1) % n;
+    if (r.phase === 'follow') {
+      if (!r.leadCombo || picked.length !== r.leadCombo.count || r.trickPlays[pIdx]) return;
+      player.hand = player.hand.filter(c => !idSet.has(c.id));
+      r.trickPlays[pIdx] = { cards: picked, combo: classifyCombo(picked, n, false), status: 'facedown' };
+      r.actors = r.actors.filter(i => i !== pIdx);
+      if (r.actors.length === 0) this.setPhase('opening', [], OPEN_DELAY_MS);
     }
   }
 
-  private beginRevealChoice() {
-    if (!this.room) return;
-    const n = this.room.players.length;
-    this.room.phase = 'reveal_choice';
-    this.room.trickPlays[this.room.leadPlayerIdx].status = 'revealed';
-    this.room.revealQueue = [];
-    for (let step = 1; step < n; step++) {
-      this.room.revealQueue.push((this.room.leadPlayerIdx + step) % n);
+  private callText(count: number): string {
+    const pools: Record<number, string[]> = {
+      1: ['Một cây!', 'Cóc!', 'Lẻ!'],
+      2: ['Đôi cây!', 'Hai cây!', 'Một đôi!'],
+      3: ['Ba cây!', 'Ba!'],
+      4: ['Bốn cây!']
+    };
+    const pool = pools[count] || [`${count} cây!`];
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  private onOpeningDone() {
+    const r = this.room!;
+    if (r.trickKind === 'final_single') {
+      Object.values(r.trickPlays).forEach(p => { p.status = 'revealed'; });
+      this.pushFx('open', 'Ngửa quân cuối!', r.leadPlayerIdx);
+      this.resolveTrick();
+      return;
     }
-    this.room.turnIdx = this.room.revealQueue[0];
+    const lead = r.trickPlays[r.leadPlayerIdx];
+    if (!lead) { this.beginLead(); return; }
+    lead.status = 'revealed';
+    this.pushFx('open', `Cái mở: ${lead.combo?.label ?? ''}`, r.leadPlayerIdx);
+
+    const others = Object.keys(r.trickPlays).map(Number).filter(i => i !== r.leadPlayerIdx);
+    this.setPhase('reveal_choice', others, REVEAL_TIMEOUT_MS);
+    // Bộ khác loại không thể đè → tự Chui luôn cho nhanh
+    for (const i of others) {
+      if (!this.canFlip(r.trickPlays[i])) this.applyChui(i, true);
+    }
+    if (r.actors.length === 0) this.resolveTrick();
+  }
+
+  private canFlip(play: TrickPlay | undefined): boolean {
+    const r = this.room!;
+    if (!play || !play.combo || !r.leadCombo) return false;
+    if (play.combo.type !== r.leadCombo.type) return false;
+    return !violatesFirstTurnBan(play.cards, r.players.length, r.firstTurnBanActive);
+  }
+
+  private bestRevealedStrength(): number {
+    const r = this.room!;
+    let best = -1;
+    for (const play of Object.values(r.trickPlays)) {
+      if (play.status === 'revealed' && play.combo && r.leadCombo && play.combo.type === r.leadCombo.type) {
+        best = Math.max(best, play.combo.strength);
+      }
+    }
+    return best;
+  }
+
+  private applyChui(idx: number, silent = false) {
+    const r = this.room!;
+    const play = r.trickPlays[idx];
+    if (play) {
+      r.trashCount += play.cards.length;
+      play.status = 'chui';
+    }
+    r.actors = r.actors.filter(i => i !== idx);
+    if (!silent) this.pushFx('chui', 'Chui bài', idx);
   }
 
   private handleRevealDecision(pIdx: number, flip: boolean) {
-    if (!this.room || !this.room.leadCombo) return;
-    const n = this.room.players.length;
-    this.room.revealQueue.shift();
-    const play = this.room.trickPlays[pIdx];
-    const canFlip = flip && play && play.combo && play.combo.type === this.room.leadCombo.type && !violatesFirstTurnBan(play.cards, n, this.room.firstTurnBanActive);
-
-    if (canFlip) {
+    const r = this.room!;
+    if (r.phase !== 'reveal_choice' || !r.actors.includes(pIdx)) return;
+    const play = r.trickPlays[pIdx];
+    if (flip && this.canFlip(play)) {
       play.status = 'revealed';
-    } else if (play) {
-      this.room.trashCount += play.cards.length;
-      delete this.room.trickPlays[pIdx];
+      r.actors = r.actors.filter(i => i !== pIdx);
+      this.pushFx('counter', `Đè ${play.combo!.label}!`, pIdx);
+    } else {
+      this.applyChui(pIdx);
     }
+    if (r.actors.length === 0) this.resolveTrick();
+  }
 
-    if (this.room.revealQueue.length > 0) {
-      this.room.turnIdx = this.room.revealQueue[0];
-      return;
-    }
-
-    // Resolve trick winner
-    const leadType = this.room.leadCombo.type;
-    let winnerIdx = this.room.leadPlayerIdx;
-    let bestStr = this.room.trickPlays[winnerIdx].combo!.strength;
+  private resolveTrick() {
+    const r = this.room!;
+    const n = r.players.length;
+    const leadType = r.leadCombo?.type;
+    let winnerIdx = r.leadPlayerIdx;
+    let best = r.trickPlays[winnerIdx]?.combo?.strength ?? -1;
     for (let step = 1; step < n; step++) {
-      const idx = (this.room.leadPlayerIdx + step) % n;
-      const pl = this.room.trickPlays[idx];
-      if (pl && pl.status === 'revealed' && pl.combo && pl.combo.type === leadType && pl.combo.strength > bestStr) {
-        bestStr = pl.combo.strength;
+      const idx = (r.leadPlayerIdx + step) % n;
+      const play = r.trickPlays[idx];
+      if (play && play.status === 'revealed' && play.combo && play.combo.type === leadType && play.combo.strength > best) {
+        best = play.combo.strength;
         winnerIdx = idx;
       }
     }
+    const winCombo = r.trickPlays[winnerIdx]?.combo ?? null;
+    r.trickWinnerIdx = winnerIdx;
+    r.dealerIdx = winnerIdx;
+    if (r.trickKind === 'normal' && r.firstTurnBanActive) r.firstTurnBanActive = false;
 
-    const winner = this.room.players[winnerIdx];
-    winner.wonCards += this.room.leadCombo.count;
-    winner.wonCardsList.push(...this.room.trickPlays[winnerIdx].cards);
-    this.room.dealerIdx = winnerIdx;
-    if (this.room.firstTurnBanActive) this.room.firstTurnBanActive = false;
-
-    const isFinal = this.room.players[0].hand.length === 0;
-    if (isFinal) {
-      this.scoreRound(winnerIdx);
-    } else {
-      this.room.trickNumber += 1;
-      this.room.trickPlays = {};
-      this.room.leadPlayerIdx = winnerIdx;
-      this.room.turnIdx = winnerIdx;
-      this.room.phase = 'lead';
+    const isFinal = r.players.every(p => p.hand.length === 0);
+    if (r.trickKind === 'normal' && winCombo) {
+      if (!isFinal) {
+        r.lastNonFinalTrick = { leadPlayerIdx: r.leadPlayerIdx, winnerIdx, winCombo, handsSnapshot: r.trickStartHands };
+        const ev: WinEvent = { playerIdx: winnerIdx, type: winCombo.type, strength: winCombo.strength, rank: winCombo.rank, color: String(winCombo.color), label: winCombo.label };
+        r.earlyWinningEvents.push(ev);
+        if (winCombo.color === 'red' && (winCombo.rank ?? 0) >= 5 && (winCombo.type === 'single' || winCombo.type === 'pair')) r.earlyHighRedEvents.push(ev);
+      } else {
+        r.ketResult = this.computeKetResult(winnerIdx, winCombo);
+      }
     }
+
+    const label = winCombo ? winCombo.label : '';
+    this.pushFx('win', `${r.players[winnerIdx].name} ăn ${label}`, winnerIdx);
+    this.setPhase('trick_end', [], TRICK_VIEW_MS);
   }
 
-  private scoreRound(winnerIdx: number) {
-    if (!this.room) return;
-    const n = this.room.players.length;
-    const handSize = n === 3 ? 9 : (n === 2 ? 16 : 8);
-    const avg = handSize / n;
-    const lc = this.room.trickPlays[this.room.leadPlayerIdx]?.combo ?? null;
-    const wc = this.room.trickPlays[winnerIdx]?.combo ?? null;
-    const validKet = isEligibleKetCombo(lc) && isEligibleKetCombo(wc);
-
-    if (!validKet) {
-      this.room.players.forEach(p => {
-        p.roundScore = p.wonCards - avg;
-        p.totalScore += p.roundScore;
-        p.note = 'Ván thường';
-      });
-      this.pushSystemChat(`Ván ${this.room.roundNumber}: Hết bài thường.`);
-    } else {
-      const kp = wc!.type === 'ketlon' ? (n === 3 ? this.room.adminCfg.tradLon3 : this.room.adminCfg.tradLon24)
-        : wc!.type === 'pair' ? (wc!.rank === 1 && wc!.color === 'black' ? this.room.adminCfg.tradTotDen : this.room.adminCfg.tradDoiKhac)
-        : wc!.type === 'triple' ? this.room.adminCfg.tradBoBa
-        : wc!.type === 'quad' ? (wc!.color === 'black' ? this.room.adminCfg.tradTuDen : this.room.adminCfg.tradTuDo)
-        : (wc!.color === 'black' ? this.room.adminCfg.tradNguDen : this.room.adminCfg.tradNguDo);
-
-      let gain = 0;
-      this.room.players.forEach(p => {
-        if (p.seatIndex === winnerIdx) return;
-        const diff = p.wonCards - kp;
-        p.roundScore = diff;
-        if (diff < 0) gain += -diff;
-        p.totalScore += p.roundScore;
-        p.note = diff >= 0 ? `Ăn dư (+${diff})` : `Thua Kết (${diff})`;
-      });
-      this.room.players[winnerIdx].roundScore = gain;
-      this.room.players[winnerIdx].totalScore += gain;
-      this.room.players[winnerIdx].note = `Thắng ${wc!.label} (${kp}đ)`;
-      this.pushSystemChat(`Ván ${this.room.roundNumber}: ${this.room.players[winnerIdx].name} Kết ${wc!.label} (${kp}đ)!`);
+  private computeKetResult(winnerIdx: number, winCombo: Combo): KetResult | null {
+    const r = this.room!;
+    const n = r.players.length;
+    const lc = r.trickPlays[r.leadPlayerIdx]?.combo ?? null;
+    if (!isEligibleKetCombo(lc)) return null;
+    if (!isEligibleKetCombo(winCombo)) {
+      this.pushSystemChat(`${r.players[winnerIdx].name} dùng ${winCombo.label} phá Kết — chỉ đè ăn thường.`);
+      return null;
     }
-    this.room.phase = 'roundEnd';
+    const isOverridden = winnerIdx !== r.leadPlayerIdx;
+    const isRedTotOverBlackTot = isOverridden && !!lc &&
+      ((lc.type === 'pair' && lc.rank === 1 && lc.color === 'black' && winCombo.type === 'pair' && winCombo.rank === 1 && winCombo.color === 'red') ||
+       (lc.type === 'quad' && lc.color === 'black' && winCombo.type === 'quad' && winCombo.color === 'red'));
+
+    let denPlayerIdx: number | null = null;
+    let denReason = '';
+    const pre = r.lastNonFinalTrick;
+    if (!isOverridden && r.rules.den && pre && pre.winnerIdx === winnerIdx && pre.winCombo) {
+      const isKetLon = lc!.type === 'ketlon';
+      const ccwDist = (pid: number, start: number) => { const d = (pid - start + n) % n; return d === 0 ? n : d; };
+      // Ưu tiên 1: cầm quân chặn trên tay nhưng không ra bắt nước áp chót
+      const missed: Array<{ playerIdx: number; strength: number; label: string }> = [];
+      r.players.forEach((_, pid) => {
+        if (pid === winnerIdx) return;
+        const snap = pre.handsSnapshot[pid] || [];
+        const blockers = getAllCombosOfSize(snap, pre.winCombo.count, n)
+          .filter(c => c.combo.type === pre.winCombo.type && c.combo.strength > pre.winCombo.strength && (isKetLon || c.combo.color === 'red'))
+          .sort((a, b) => b.combo.strength - a.combo.strength);
+        if (blockers.length) missed.push({ playerIdx: pid, strength: blockers[0].combo.strength, label: blockers[0].combo.label });
+      });
+      if (missed.length) {
+        missed.sort((a, b) => b.strength - a.strength || ccwDist(a.playerIdx, pre.leadPlayerIdx) - ccwDist(b.playerIdx, pre.leadPlayerIdx));
+        denPlayerIdx = missed[0].playerIdx;
+        denReason = `${r.players[denPlayerIdx].name} cầm ${missed[0].label} không bắt ${pre.winCombo.label}${isKetLon ? ' (để Kết Lợn)' : ''}!`;
+      }
+      // Ưu tiên 2: xả quân chặn quá sớm
+      if (denPlayerIdx === null) {
+        const pool = isKetLon ? r.earlyWinningEvents : r.earlyHighRedEvents;
+        const early = pool.filter(ev => ev.playerIdx !== winnerIdx && ev.type === pre.winCombo.type && ev.strength > pre.winCombo.strength)
+          .sort((a, b) => b.strength - a.strength || ccwDist(a.playerIdx, pre.leadPlayerIdx) - ccwDist(b.playerIdx, pre.leadPlayerIdx));
+        if (early.length) {
+          denPlayerIdx = early[0].playerIdx;
+          denReason = `${r.players[denPlayerIdx].name} xả ${early[0].label} sớm để ${pre.winCombo.label} giành cái${isKetLon ? ' Kết Lợn' : ' Kết'}!`;
+        }
+      }
+    }
+    return { winnerIdx, loserIdx: isOverridden ? r.leadPlayerIdx : null, combo: winCombo, isOverridden, isRedTotOverBlackTot, denPlayerIdx, denReason };
+  }
+
+  private onTrickEndDone() {
+    const r = this.room!;
+    const w = r.trickWinnerIdx ?? r.dealerIdx;
+    // Thu quân: quân thắng vào ô "Đã ăn", quân thua vào Mô Rác
+    for (const [idxStr, play] of Object.entries(r.trickPlays)) {
+      const idx = Number(idxStr);
+      if (play.status === 'chui') continue;
+      if (r.trickKind === 'soquantu') {
+        const winIds = new Set(play.winIds || []);
+        play.cards.forEach(c => {
+          if (winIds.has(c.id)) r.players[idx].wonCardsList.push(c);
+          else r.trashCount += 1;
+        });
+        continue;
+      }
+      if (idx === w && play.status === 'revealed') r.players[idx].wonCardsList.push(...play.cards);
+      else r.trashCount += play.cards.length;
+    }
+    r.trickPlays = {};
+
+    if (r.trickKind === 'vay') {
+      this.startFinalSingle();
+      return;
+    }
+    if (r.players.every(p => p.hand.length === 0)) {
+      this.finishRound();
+      return;
+    }
+    r.trickNumber += 1;
+    this.beginLead();
+  }
+
+  // ============================================================
+  // TRÌNH LÀNG (chỉ nước đầu tiên, hoặc về sau khi đang cầm Cái)
+  // ============================================================
+  private canDeclareSpecial(idx: number): boolean {
+    const r = this.room!;
+    const p = r.players[idx];
+    if (!p || r.specialDeclared.includes(idx)) return false;
+    if (!findSpecial(p.hand, r.players.length, r.rules.tuTuTrinh)) return false;
+    if (r.trickNumber === 1 && (r.phase === 'lead' || r.phase === 'follow' || r.phase === 'opening')) return true;
+    return r.phase === 'lead' && r.dealerIdx === idx;
+  }
+
+  private isCounterAllowed(color: CardColor, ps: PendingSpecial): boolean {
+    // Tứ tử/Ngũ tử Đỏ đè được bộ Đen cùng số lá; bàn 3 người Tứ tử Đen là đủ bộ nên không bị đè
+    if (ps.counterIdx !== null) return false;
+    if (color !== 'red' || ps.color !== 'black') return false;
+    return !(this.room!.players.length === 3 && ps.kind === 'quad');
+  }
+
+  private declareSpecial(idx: number) {
+    const r = this.room!;
+    if (!this.canDeclareSpecial(idx)) return;
+    const n = r.players.length;
+    // Trình ngay nước 1 khi các nhà đã lỡ úp bài → trả bài úp về tay
+    if (r.phase === 'follow' || r.phase === 'opening') {
+      for (const [idxStr, play] of Object.entries(r.trickPlays)) {
+        const owner = r.players[Number(idxStr)];
+        owner.hand = sortHand(owner.hand.concat(play.cards));
+      }
+      r.trickPlays = {};
+    }
+    const p = r.players[idx];
+    const sp = findSpecial(p.hand, n, r.rules.tuTuTrinh)!;
+    const ids = new Set(sp.cards.map(c => c.id));
+    p.hand = p.hand.filter(c => !ids.has(c.id));
+    const combo = classifyCombo(sp.cards, n, false);
+    r.specialDeclared.push(idx);
+    r.trickKind = 'special';
+    r.leadPlayerIdx = idx;
+    r.leadCombo = combo;
+    r.trickPlays = { [idx]: { cards: sp.cards, combo, status: 'revealed', isSpecial: true } };
+    r.pendingSpecial = { declarerIdx: idx, kind: sp.kind, color: sp.color, count: sp.cards.length, label: sp.label, counterIdx: null };
+    this.pushFx('special', sp.kind === 'quint' || sp.stealsDealer ? `${sp.label} cướp cái!` : `${sp.label} trình làng!`, idx);
+    this.pushSystemChat(`${p.name} TRÌNH LÀNG ${sp.label}${sp.stealsDealer ? ' — CƯỚP CÁI' : ''}!`);
+    const responders = r.players.map((_, i) => i).filter(i => i !== idx && r.players[i].hand.length >= sp.cards.length);
+    this.setPhase('special_discard', responders, ACT_TIMEOUT_MS);
+    if (responders.length === 0) this.finalizeSpecial();
+  }
+
+  private handleSpecialDiscard(pIdx: number, cardIds: string[]) {
+    const r = this.room!;
+    const ps = r.pendingSpecial;
+    if (r.phase !== 'special_discard' || !ps || !r.actors.includes(pIdx)) return;
+    const p = r.players[pIdx];
+    const picked = this.pickFromHand(p, cardIds);
+    if (!picked || picked.length !== ps.count) return;
+    const ids = new Set(picked.map(c => c.id));
+    p.hand = p.hand.filter(c => !ids.has(c.id));
+    const c = classifyCombo(picked, r.players.length, false);
+    if (c && c.type === ps.kind && this.isCounterAllowed(c.color as CardColor, ps)) {
+      ps.counterIdx = pIdx;
+      r.specialDeclared.push(pIdx);
+      r.trickPlays[pIdx] = { cards: picked, combo: c, status: 'revealed', isSpecial: true };
+      this.pushFx('counter', `Đè trình làng bằng ${c.label}!`, pIdx);
+    } else {
+      r.trashCount += picked.length;
+    }
+    r.actors = r.actors.filter(i => i !== pIdx);
+    if (r.actors.length === 0) this.finalizeSpecial();
+  }
+
+  private finalizeSpecial() {
+    const r = this.room!;
+    const ps = r.pendingSpecial!;
+    const n = r.players.length;
+    const winner = ps.counterIdx ?? ps.declarerIdx;
+    if (ps.counterIdx !== null) {
+      // Bộ trình làng bị đè → vào Mô Rác
+      const lost = r.trickPlays[ps.declarerIdx];
+      if (lost) { r.trashCount += lost.cards.length; delete r.trickPlays[ps.declarerIdx]; }
+    }
+    const winCombo = r.trickPlays[winner]?.combo ?? null;
+    if (comboStealsDealer(winCombo, n)) r.dealerIdx = winner;
+    if (r.rules.trinhLangCounts1 && r.firstTurnBanActive) r.firstTurnBanActive = false;
+    r.trickWinnerIdx = winner;
+    this.setPhase('trick_end', [], TRICK_VIEW_MS);
+  }
+
+  // ============================================================
+  // ĂN TRẮNG ĐẶC BIỆT (toàn Đỏ / toàn Đen, giành Cái trong 3 lượt đầu)
+  // ============================================================
+  private canDeclareTrang(idx: number): boolean {
+    const r = this.room!;
+    if (!r.rules.anTrang || r.players.length < 3 || r.trangResult) return false;
+    if (r.phase !== 'lead' || r.dealerIdx !== idx || !r.actors.includes(idx)) return false;
+    if (r.trickNumber > 4) return false; // Cầm cái từ đầu, hoặc giành cái ở lượt 1, 2, 3
+    return monoColorOf(r.dealtHands[idx]) !== null;
+  }
+
+  private declareTrang(idx: number) {
+    const r = this.room!;
+    if (!this.canDeclareTrang(idx)) return;
+    const n = r.players.length;
+    const dealt = sortHand(r.dealtHands[idx]);
+    const color = monoColorOf(dealt)!;
+    const handIds = new Set(r.players[idx].hand.map(c => c.id));
+    const recovered = dealt.filter(c => !handIds.has(c.id));
+    const perHouse = getTrangPerHouse(color, n, r.adminCfg);
+    r.trangResult = { playerIdx: idx, color, cards: dealt, recovered, perHouse };
+    r.trickPlays = {
+      [idx]: { cards: dealt, combo: { type: 'trang', count: dealt.length, color, strength: 0, label: `Ăn trắng Toàn ${color === 'black' ? 'Đen' : 'Đỏ'}` }, status: 'revealed' }
+    };
+    r.trickWinnerIdx = idx;
+    this.pushFx('trang', `Ăn trắng Toàn ${color === 'black' ? 'Đen' : 'Đỏ'}!`, idx);
+    this.finishRound();
+  }
+
+  // ============================================================
+  // VẨY ĐÔI → LÁ CUỐI
+  // ============================================================
+  private declareVay(idx: number) {
+    const r = this.room!;
+    const p = r.players[idx];
+    if (!r.rules.vay || r.phase !== 'lead' || r.dealerIdx !== idx || !r.actors.includes(idx)) return;
+    const vay = findVayPair(p.hand, r.players.length);
+    if (!vay) return;
+    const ids = new Set(vay.pair.map(c => c.id));
+    p.hand = p.hand.filter(c => !ids.has(c.id));
+    r.trickKind = 'vay';
+    r.leadPlayerIdx = idx;
+    r.leadCombo = vay.combo;
+    r.trickPlays = { [idx]: { cards: vay.pair, combo: vay.combo, status: 'revealed' } };
+    this.pushFx('vay', `Vẩy ${vay.combo.label}!`, idx);
+    this.setPhase('vay_counter', r.players.map((_, i) => i).filter(i => i !== idx), ACT_TIMEOUT_MS);
+  }
+
+  private handleVayCounter(pIdx: number, cardIds: string[]) {
+    const r = this.room!;
+    if (r.phase !== 'vay_counter' || !r.actors.includes(pIdx) || !r.leadCombo) return;
+    const p = r.players[pIdx];
+    const picked = this.pickFromHand(p, cardIds);
+    if (!picked || picked.length !== 2) return;
+    const ids = new Set(picked.map(c => c.id));
+    p.hand = p.hand.filter(c => !ids.has(c.id));
+    const c = classifyCombo(picked, r.players.length, false);
+    if (c && c.type === 'pair' && c.strength > r.leadCombo.strength) {
+      r.trickPlays[pIdx] = { cards: picked, combo: c, status: 'revealed' };
+      this.pushFx('counter', `Đè ${c.label}!`, pIdx);
+    } else {
+      r.trickPlays[pIdx] = { cards: picked, combo: null, status: 'chui' };
+      r.trashCount += 2;
+    }
+    r.actors = r.actors.filter(i => i !== pIdx);
+    if (r.actors.length === 0) this.resolveTrick();
+  }
+
+  private startFinalSingle() {
+    const r = this.room!;
+    const n = r.players.length;
+    r.trickNumber += 1;
+    r.trickKind = 'final_single';
+    r.trickPlays = {};
+    r.leadPlayerIdx = r.dealerIdx;
+    r.players.forEach((p, idx) => {
+      const c = p.hand.splice(0, p.hand.length);
+      r.trickPlays[idx] = { cards: c, combo: classifyCombo(c.slice(0, 1), n), status: 'facedown' };
+    });
+    r.leadCombo = r.trickPlays[r.dealerIdx]?.combo ?? null;
+    this.pushFx('call', 'Hạ quân cuối!', r.dealerIdx);
+    this.setPhase('opening', [], FINAL_SINGLE_OPEN_MS);
+  }
+
+  // ============================================================
+  // SO QUÂN TỬ (HẠ QUÂN)
+  // ============================================================
+  private declareHaQuan(idx: number) {
+    const r = this.room!;
+    const n = r.players.length;
+    const p = r.players[idx];
+    if (!r.rules.soQuanTu || r.phase !== 'lead' || r.dealerIdx !== idx || !r.actors.includes(idx)) return;
+    if (p.hand.length !== 2 || classifyCombo(p.hand, n, true)) return;
+
+    const ccw = (pid: number, start: number) => (pid - start + n) % n;
+    const entries: Array<{ playerIdx: number; card: Card }> = [];
+    r.trickPlays = {};
+    r.players.forEach((pl, pid) => {
+      const cards = sortHand(pl.hand.splice(0, pl.hand.length));
+      r.trickPlays[pid] = { cards, combo: { type: 'soquantu', count: cards.length, color: 'mixed', strength: 0, label: cards.map(c => c.short).join(' + ') }, status: 'revealed', winIds: [] };
+      cards.forEach(card => entries.push({ playerIdx: pid, card }));
+    });
+    // Quân to nhất: bằng nhau → tính vòng ngược chiều từ nhà Cái hạ quân
+    entries.sort((a, b) => b.card.strength - a.card.strength || ccw(a.playerIdx, idx) - ccw(b.playerIdx, idx));
+    const top1 = entries[0];
+    // Quân lớn nhì: bằng nhau → tính vòng từ chính nhà vừa ăn quân to nhất
+    const rest = entries.filter(e => e !== top1)
+      .sort((a, b) => b.card.strength - a.card.strength || ccw(a.playerIdx, top1.playerIdx) - ccw(b.playerIdx, top1.playerIdx));
+    const top2 = rest[0];
+    r.trickPlays[top1.playerIdx].winIds!.push(top1.card.id);
+    if (top2) r.trickPlays[top2.playerIdx].winIds!.push(top2.card.id);
+
+    r.trickKind = 'soquantu';
+    r.leadPlayerIdx = idx;
+    r.leadCombo = null;
+    r.trickWinnerIdx = top1.playerIdx;
+    r.dealerIdx = top1.playerIdx;
+    const msg = top2 && top1.playerIdx === top2.playerIdx
+      ? `So quân tử: ${r.players[top1.playerIdx].name} ăn cả 2 quân!`
+      : `So quân tử: ${r.players[top1.playerIdx].name} ăn quân to nhất${top2 ? `, ${r.players[top2.playerIdx].name} ăn quân lớn nhì` : ''}.`;
+    this.pushFx('haquan', msg, idx);
+    this.pushSystemChat(msg);
+    this.setPhase('trick_end', [], TRICK_VIEW_MS);
+  }
+
+  // ============================================================
+  // TÍNH ĐIỂM
+  // ============================================================
+  private finishRound() {
+    const r = this.room!;
+    const n = r.players.length;
+    const binh = BINH[n] ?? 2;
+    const won = (p: SeatPlayer) => p.wonCardsList.length;
+    const ket = r.ketResult;
+    let eventSummary = '';
+
+    r.players.forEach(p => { p.roundScore = 0; p.note = ''; });
+
+    if (r.trangResult) {
+      const t = r.trangResult;
+      const colorName = t.color === 'black' ? 'Toàn Đen' : 'Toàn Đỏ';
+      r.players.forEach((p, i) => {
+        if (i === t.playerIdx) { p.roundScore = t.perHouse * (n - 1); p.note = `Ăn trắng ${colorName} (+${p.roundScore})`; }
+        else { p.roundScore = -t.perHouse; p.note = `Trả ăn trắng (-${t.perHouse})`; }
+      });
+      eventSummary = `${r.players[t.playerIdx].name} ĂN TRẮNG ${colorName.toUpperCase()} (${t.perHouse} lá/nhà)`;
+    } else if (r.scoreMode === 'traditional') {
+      if (!ket) {
+        r.players.forEach(p => { p.roundScore = won(p) - binh; p.note = `Ăn ${won(p)} • Bình ${binh}`; });
+      } else {
+        const kp = getTraditionalKetPoints(ket.combo, n, r.adminCfg);
+        const w = ket.winnerIdx;
+        let winnerGain = 0;
+        let denDebt = 0;
+        r.players.forEach((p, i) => {
+          if (i === w) return;
+          const diff = won(p) - kp;
+          if (diff >= 0) { p.roundScore = diff; p.note = `Ăn dư (+${diff})`; return; }
+          const owe = -diff;
+          if (ket.isRedTotOverBlackTot && i !== ket.loserIdx) { p.roundScore = 0; p.note = 'Được đền hộ'; denDebt += owe; }
+          else if (ket.denPlayerIdx !== null && i !== ket.denPlayerIdx) {
+            const short = Math.max(0, binh - won(p));
+            p.roundScore = -short; p.note = short > 0 ? `Thiếu quân (-${short})` : 'Được đền Kết';
+            winnerGain += short; denDebt += Math.max(0, owe - short);
+          } else { p.roundScore = -owe; p.note = `Thua Kết (-${owe})`; winnerGain += owe; }
+        });
+        if (ket.isRedTotOverBlackTot && ket.loserIdx !== null) {
+          const l = r.players[ket.loserIdx]; l.roundScore -= denDebt; l.note = `Đền cả bàn (${l.roundScore})`; winnerGain += denDebt;
+        } else if (ket.denPlayerIdx !== null) {
+          const d = r.players[ket.denPlayerIdx]; d.roundScore -= denDebt; d.note = `Bị ĐỀN (${d.roundScore})`; winnerGain += denDebt;
+        }
+        r.players[w].roundScore = winnerGain;
+        r.players[w].note = `Thắng ${ket.combo.label} (${kp}đ)`;
+        eventSummary = `${r.players[w].name} ${ket.isOverridden ? 'Đè' : 'Kết'} ${ket.combo.label} (${kp}đ)`;
+      }
+    } else {
+      r.players.forEach(p => { p.roundScore = won(p) - binh; p.note = `Ăn ${won(p)} • Bình ${binh}`; });
+      if (ket) {
+        const w = ket.winnerIdx;
+        if (ket.isRedTotOverBlackTot && ket.loserIdx !== null) {
+          const pen = (n - 1) * r.adminCfg.modDeMult;
+          r.players[w].roundScore += pen; r.players[w].note += ` • Đè +${pen}`;
+          r.players[ket.loserIdx].roundScore -= pen; r.players[ket.loserIdx].note += ` • Đền -${pen}`;
+          eventSummary = `${r.players[w].name} Đè Tốt Đỏ (+${pen}đ)`;
+        } else {
+          const bonus = getModernKetBonus(ket.combo, n, r.adminCfg);
+          if (ket.denPlayerIdx !== null) {
+            const tb = bonus * (n - 1);
+            r.players[w].roundScore += tb; r.players[w].note += ` • Kết +${tb}`;
+            r.players[ket.denPlayerIdx].roundScore -= tb; r.players[ket.denPlayerIdx].note += ` • Đền -${tb}`;
+            eventSummary = `${r.players[w].name} Kết (+${tb}đ), ${r.players[ket.denPlayerIdx].name} bị ĐỀN!`;
+          } else {
+            r.players.forEach((p, i) => {
+              if (i === w) { p.roundScore += bonus * (n - 1); p.note += ` • Kết +${bonus * (n - 1)}`; }
+              else { p.roundScore -= bonus; p.note += ` • Kết -${bonus}`; }
+            });
+            eventSummary = `${r.players[w].name} ăn ${ket.combo.label} (+${bonus}đ/nhà)`;
+          }
+        }
+      }
+    }
+
+    r.players.forEach(p => { p.totalScore += p.roundScore; });
+    const top = r.players.reduce((bi, p, i) => (p.roundScore > r.players[bi].roundScore ? i : bi), 0);
+    r.lastRoundWinnerIdx = ket ? ket.winnerIdx : r.trangResult ? r.trangResult.playerIdx : top;
+    r.roundEvent = eventSummary;
+    r.roundHistory.push({
+      round: r.roundNumber,
+      note: eventSummary || 'Ván thường',
+      scores: r.players.map(p => ({ name: p.name, roundScore: p.roundScore, totalScore: p.totalScore }))
+    });
+    if (r.roundHistory.length > 99) r.roundHistory.shift();
+    this.pushSystemChat(`Ván ${r.roundNumber}: ${eventSummary || 'Hết bài thường'}`);
+    r.matchOver = r.maxRounds > 0 && r.roundNumber >= r.maxRounds;
+    if (r.matchOver) {
+      const champ = r.players.slice().sort((a, b) => b.totalScore - a.totalScore)[0];
+      this.pushSystemChat(`🏆 Chung cuộc ${r.maxRounds} ván: ${champ.name} vô địch (${champ.totalScore}đ)!`);
+    }
+    this.setPhase('roundEnd', [], 0);
+  }
+
+  // ============================================================
+  // TIỆN ÍCH
+  // ============================================================
+  private pushFx(kind: string, text: string, playerIdx: number) {
+    const r = this.room!;
+    r.fxSeq += 1;
+    r.fx.push({ seq: r.fxSeq, kind, text, playerIdx, ts: Date.now() });
+    if (r.fx.length > 12) r.fx.shift();
   }
 
   private pushSystemChat(text: string) {
-    if (!this.room) return;
-    this.room.chat.push({ sender: 'Hệ thống', text, isSystem: true, ts: Date.now() });
-    if (this.room.chat.length > 60) this.room.chat.shift();
+    const r = this.room;
+    if (!r) return;
+    r.chat.push({ sender: 'Hệ thống', text, isSystem: true, ts: Date.now() });
+    if (r.chat.length > 60) r.chat.shift();
   }
 
   private broadcastRaw(data: unknown) {
@@ -487,58 +1245,90 @@ export class TamCucRoom extends DurableObject {
     }
   }
 
-  // Personalized state sync per socket: Anti-cheat (chỉ gửi bài trên tay cho đúng chủ nhân!)
+  /** Gửi trạng thái riêng cho từng socket — bài trên tay chỉ gửi cho đúng chủ nhân (chống gian lận) */
   private broadcastState() {
-    if (!this.room) return;
+    const r = this.room;
+    if (!r) return;
+    const n = r.players.length;
     for (const ws of this.ctx.getWebSockets()) {
       const meta = ws.deserializeAttachment() as { token: string } | null;
       const myToken = meta?.token || '';
-      const myIdx = this.room.players.findIndex(p => p.sessionToken === myToken);
+      const myIdx = r.players.findIndex(p => p.sessionToken === myToken);
+      const me = myIdx !== -1 ? r.players[myIdx] : null;
+      const isLeadTurn = r.phase === 'lead' && r.actors.includes(myIdx);
 
-      const sanitized = {
+      const payload = {
         type: 'state_sync',
+        serverNow: Date.now(),
         youIndex: myIdx,
-        isHost: myToken === this.room.hostToken,
-        roomCode: this.room.roomCode,
-        roundNumber: this.room.roundNumber,
-        maxRounds: this.room.maxRounds,
-        phase: this.room.phase,
-        dealerIdx: this.room.dealerIdx,
-        turnIdx: this.room.turnIdx,
-        leadPlayerIdx: this.room.leadPlayerIdx,
-        leadCombo: this.room.leadCombo,
-        trickNumber: this.room.trickNumber,
-        firstTurnBanActive: this.room.firstTurnBanActive,
-        trashCount: this.room.trashCount,
-        chat: this.room.chat.slice(-30),
-        seatVote: this.room.seatVote,
-        pendingApprovals: myToken === this.room.hostToken ? this.room.pendingApprovals : [],
-        myHand: myIdx !== -1 ? this.room.players[myIdx].hand : [],
-        players: this.room.players.map(p => ({
+        isHost: myToken === r.hostToken,
+        roomCode: r.roomCode,
+        locked: Boolean(r.password),
+        roundNumber: r.roundNumber,
+        maxRounds: r.maxRounds,
+        matchOver: r.matchOver,
+        scoreMode: r.scoreMode,
+        rules: r.rules,
+        adminCfg: r.adminCfg,
+        phase: r.phase,
+        dealerIdx: r.dealerIdx,
+        leadPlayerIdx: r.leadPlayerIdx,
+        leadCombo: r.leadCombo,
+        trickNumber: r.trickNumber,
+        trickKind: r.trickKind,
+        trickWinnerIdx: r.trickWinnerIdx,
+        firstTurnBanActive: r.firstTurnBanActive,
+        trashCount: r.trashCount,
+        actors: r.actors,
+        deadline: r.hardDeadline,
+        needAction: myIdx !== -1 && r.actors.includes(myIdx),
+        can: {
+          special: myIdx !== -1 && this.canDeclareSpecial(myIdx),
+          trang: myIdx !== -1 && this.canDeclareTrang(myIdx),
+          vay: isLeadTurn && r.rules.vay && r.dealerIdx === myIdx && !!me && !!findVayPair(me.hand, n),
+          haQuan: isLeadTurn && r.rules.soQuanTu && !!me && me.hand.length === 2 && !classifyCombo(me.hand, n, true)
+        },
+        pendingSpecial: r.pendingSpecial,
+        ketResult: r.phase === 'roundEnd' ? r.ketResult : null,
+        trangResult: r.trangResult,
+        roundEvent: r.roundEvent,
+        roundHistory: r.roundHistory,
+        bocCai: r.bocCai,
+        fx: r.fx,
+        chat: r.chat.slice(-30),
+        seatVote: r.seatVote,
+        pendingApprovals: myToken === r.hostToken ? r.pendingApprovals : [],
+        waitingCount: r.waitingQueue.length,
+        myHand: me ? me.hand : [],
+        players: r.players.map(p => ({
           seatIndex: p.seatIndex,
           name: p.name,
           connected: p.connected,
           handCount: p.hand.length,
-          wonCards: p.wonCards,
+          wonCards: p.wonCardsList.length,
           wonCardsList: p.wonCardsList,
           totalScore: p.totalScore,
           roundScore: p.roundScore,
           note: p.note
         })),
         trickPlays: Object.fromEntries(
-          Object.entries(this.room.trickPlays).map(([idxStr, play]) => {
-            const idx = Number(idxStr);
-            const canSee = play.status === 'revealed' || idx === myIdx;
-            return [idxStr, {
-              status: play.status,
-              count: play.cards.length,
-              cards: canSee ? play.cards : [],
-              combo: canSee ? play.combo : null
-            }];
-          })
+          Object.entries(r.trickPlays)
+            .filter(([, play]) => play.status !== 'chui')
+            .map(([idxStr, play]) => {
+              const idx = Number(idxStr);
+              const canSee = play.status === 'revealed' || idx === myIdx;
+              return [idxStr, {
+                status: play.status,
+                count: play.cards.length,
+                cards: canSee ? play.cards : [],
+                combo: canSee ? play.combo : null,
+                isSpecial: Boolean(play.isSpecial),
+                winIds: play.winIds || []
+              }];
+            })
         )
       };
-      try { ws.send(JSON.stringify(sanitized)); } catch {}
+      try { ws.send(JSON.stringify(payload)); } catch {}
     }
   }
 }

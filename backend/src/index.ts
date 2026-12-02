@@ -23,30 +23,32 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === '/api/health') {
-      return Response.json({ status: 'ok', service: 'tam-cuc-worker' }, { headers: CORS_HEADERS });
+      return Response.json({ status: 'ok', service: 'tam-cuc-worker', version: '2.0.0' }, { headers: CORS_HEADERS });
     }
 
-    // Tạo phòng mới: POST /api/rooms
+    // Tạo phòng mới: POST /api/rooms (thử lại nếu trùng mã phòng đang có người chơi)
     if (request.method === 'POST' && url.pathname === '/api/rooms') {
       const body = await request.json().catch(() => ({})) as Record<string, unknown>;
-      const roomCode = generateRoomCode();
-      const id = env.TAM_CUC_ROOM.idFromName(roomCode);
-      const stub = env.TAM_CUC_ROOM.get(id);
-      const initRes = await stub.fetch(new Request('https://room.internal/init', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, roomCode })
-      }));
-      const data = await initRes.json();
-      return Response.json(data, { headers: CORS_HEADERS });
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const roomCode = generateRoomCode();
+        const stub = env.TAM_CUC_ROOM.get(env.TAM_CUC_ROOM.idFromName(roomCode));
+        const initRes = await stub.fetch(new Request('https://room.internal/init', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...body, roomCode })
+        }));
+        if (initRes.status === 409) continue;
+        const data = await initRes.json();
+        return Response.json(data, { headers: CORS_HEADERS });
+      }
+      return Response.json({ ok: false, error: 'busy' }, { status: 503, headers: CORS_HEADERS });
     }
 
-    // Kiểm tra thông tin phòng hoặc kết nối WebSocket: /api/rooms/TC-1234(/ws)
+    // Thông tin phòng hoặc kết nối WebSocket: /api/rooms/TC-1234(/ws)
     const match = url.pathname.match(/^\/api\/rooms\/(TC-\d{4})(\/ws)?$/i);
     if (match) {
       const roomCode = match[1].toUpperCase();
-      const id = env.TAM_CUC_ROOM.idFromName(roomCode);
-      const stub = env.TAM_CUC_ROOM.get(id);
+      const stub = env.TAM_CUC_ROOM.get(env.TAM_CUC_ROOM.idFromName(roomCode));
       const res = await stub.fetch(request);
       if (res.status === 101) return res; // WebSocket upgrade
       const headers = new Headers(res.headers);
